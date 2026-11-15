@@ -52,11 +52,11 @@ export default function Home() {
           <Borromean3DViewer height={380} />
         </div>
 
-        <h1 style={{ fontSize: "5.1rem", fontWeight: 900, letterSpacing: "-0.04em", lineHeight: 1, margin: "0 0 1rem" }}>
+        <h1 style={{ fontSize: "5.1rem", fontWeight: 700, letterSpacing: "-0.04em", lineHeight: 1, margin: "0 0 1rem" }}>
           Samuel
         </h1>
         <p className="text-muted" style={{ marginBottom: "2.5rem", lineHeight: 1.7 }}>
-          AI-powered resume rewriting. Paste a job description,<br />
+          LLM-based resume rewriting. Paste a job description,<br />
           and we&apos;ll tailor your resume to match using your own GitHub projects.
         </p>
 

@@ -38,7 +38,7 @@ export default function HistoryPage() {
             <h1
               style={{
                 fontSize: "2rem",
-                fontWeight: 800,
+                fontWeight: 600,
                 margin: 0,
                 letterSpacing: "-0.025em",
               }}

@@ -11,7 +11,7 @@ export default function DashboardHeader({
 }: DashboardHeaderProps) {
   return (
     <>
-      <h1 style={{ fontSize: "2.5rem", fontWeight: 800, textAlign: "center", marginBottom: "0.5rem", letterSpacing: "-0.025em" }}>
+      <h1 style={{ fontSize: "2.5rem", fontWeight: 600, textAlign: "center", marginBottom: "0.5rem", letterSpacing: "-0.025em" }}>
         {title}
       </h1>
       <p className="text-muted" style={{ textAlign: "center", marginBottom: "3rem", fontSize: "0.9rem" }}>

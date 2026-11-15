@@ -1,9 +1,7 @@
 /* ─── Job Description Rich Editor ─────────────────────────── */
 .jd-rich-editor {
   flex: 1;
-  height: 440px;
-  min-height: 440px;
-  max-height: 440px;
+  min-height: 360px;
   font-size: 0.875rem;
   line-height: 1.65;
   overflow-y: auto;
