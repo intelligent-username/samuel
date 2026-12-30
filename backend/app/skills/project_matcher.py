@@ -1,13 +1,14 @@
-import asyncio
 import json
 import logging
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
+
+from pydantic import BaseModel, Field, ValidationError
 
 from app.utils.llm import LLMClient, extract_json
 
 logger = logging.getLogger(__name__)
-
 SKILL_FILE = Path(__file__).parent / "project_matcher.md"
 
 
@@ -16,14 +17,51 @@ def _load_prompt_cached(path_str: str) -> str:
     return Path(path_str).read_text(encoding="utf-8")
 
 
-try:
-    _PROMPT_TEMPLATE = SKILL_FILE.read_text(encoding="utf-8")
-except OSError:
-    _PROMPT_TEMPLATE = ""
+class RankedRepo(BaseModel):
+    repo_name: str
+    relevance_score: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+
+class RepositoryRankings(BaseModel):
+    rankings: list[RankedRepo]
+
+
+def _verified_rankings(result: object, repos: list[dict]) -> list[dict]:
+    if isinstance(result, str):
+        result = extract_json(result)
+    try:
+        rankings = result if isinstance(result, RepositoryRankings) else RepositoryRankings.model_validate(result)
+    except ValidationError:
+        logger.warning("Project matcher response failed validation")
+        return []
+    counts = Counter(r.get("name") for r in repos if isinstance(r.get("name"), str))
+    sources = {r["name"]: r for r in repos if isinstance(r.get("name"), str) and counts[r["name"]] == 1}
+    seen: set[str] = set()
+    verified = []
+    for rank in rankings.rankings:
+        if rank.repo_name not in sources or rank.repo_name in seen:
+            continue
+        seen.add(rank.repo_name)
+        source = sources[rank.repo_name]
+        facts = {key: source.get(key) for key in ("name", "description", "languages", "topics", "readme_text")}
+        verified.append(facts | {"repo_name": rank.repo_name, "relevance_score": rank.relevance_score})
+    return sorted(verified, key=lambda item: item["relevance_score"], reverse=True)
+
+
+def _ranking_view(repo: dict) -> dict:
+    languages = repo.get("languages") or {}
+    topics = repo.get("topics") or []
+    return {
+        "name": repo.get("name"),
+        "description": str(repo.get("description") or "")[:500],
+        "languages": [str(name)[:100] for name in list(languages)[:30]],
+        "topics": [str(topic)[:100] for topic in topics[:30]],
+        "readme_text": str(repo.get("readme_text") or "")[:600],
+    }
 
 
 class ProjectMatcherSkill:
-    """Match GitHub repositories against job requirements and rank by relevance."""
+    """Rank repositories while retaining only original source facts."""
 
     async def run(
         self,
@@ -32,48 +70,12 @@ class ProjectMatcherSkill:
         llm: LLMClient,
         debug_dir: Path | None = None,
     ) -> list[dict]:
-        """Rank GitHub repositories by their relevance to the job requirements.
-
-        Args:
-            jd_requirements: Structured requirements from JD Parser.
-            repos: List of repository dicts with name, description, README, etc.
-            llm: An initialized LLM client.
-            debug_dir: Optional directory for debug output.
-
-        Returns:
-            A list of ranked repositories with relevance scores and match reasons.
-        """
-        repo_summaries = []
-        for r in repos:
-            summary = (
-                f"Repo: {r.get('name', 'unknown')}\n"
-                f"Stars: {r.get('stars', 0)}\n"
-                f"Languages: {list((r.get('languages') or {}).keys())}\n"
-                f"Topics: {r.get('topics', [])}\n"
-                f"Description: {r.get('description', 'N/A')}\n"
-                f"README: {(r.get('readme_text') or '')[:500]}\n"
-            )
-            repo_summaries.append(summary)
-
-        prompt = (
-            (_PROMPT_TEMPLATE or _load_prompt_cached(str(SKILL_FILE)))
-            .replace("{{JD_REQUIREMENTS}}", json.dumps(jd_requirements, indent=2))
-            .replace("{{REPOSITORIES}}", "\n---\n".join(repo_summaries))
-        )
-        result = await llm.complete(prompt)
-
-        try:
-            ranked = extract_json(result) if isinstance(result, str) else result
-        except (json.JSONDecodeError, TypeError) as e:
-            logger.warning("Failed to parse project matcher response: %s", e)
-            ranked = []
-        if not isinstance(ranked, list):
-            logger.warning("Project matcher response was not a list; discarding")
-            ranked = []
-
-        if debug_dir:
-            debug_path = Path(debug_dir) / "step2_project_matcher.json"
-            debug_path.parent.mkdir(parents=True, exist_ok=True)
-            await asyncio.to_thread(debug_path.write_text, json.dumps({"prompt": prompt, "response": result}, indent=2))
-
-        return ranked
+        if not repos:
+            return []
+        data = json.dumps({
+            "requirements": jd_requirements,
+            "repositories": [_ranking_view(repo) for repo in repos],
+        }, default=str)
+        prompt = _load_prompt_cached(str(SKILL_FILE)).replace("{{INPUT_JSON}}", data)
+        result = await llm.complete(prompt, response_model=RepositoryRankings)
+        return _verified_rankings(result, repos)

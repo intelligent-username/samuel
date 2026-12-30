@@ -13,8 +13,7 @@ def extract_json(text: str) -> dict | list | None:
 
     Strips markdown fences, then tries direct parse. Falls back to regex
     object slice and newline repair, then array slice for project lists.
-    Returns None when no slice parses. Callers save prompts and replies
-    as debug JSON under settings.debug_dir."""
+    Returns None when no slice parses."""
     text = text.strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", text)
@@ -127,7 +126,7 @@ class LLMClient:
                 try:
                     return response_model(**filtered)
                 except Exception:
-                    logger.warning("LLM output failed %s validation: %s", response_model.__name__, content[:500] if isinstance(content, str) else content)
+                    logger.warning("LLM output failed %s validation", response_model.__name__)
             else:
                 logger.warning("LLM output for %s was not JSON dict", response_model.__name__)
             return content
@@ -153,21 +152,11 @@ class LLMClient:
             try:
                 resp = await client.post("/chat/completions", json=payload)
                 if resp.status_code in _RETRYABLE:
-                    body = ""
-                    try:
-                        body = resp.text[:500]
-                    except Exception:
-                        pass
-                    logger.warning("LLM retryable %s (model=%s) body=%s", resp.status_code, model, body)
+                    logger.warning("LLM retryable status=%s model=%s", resp.status_code, model)
                     await asyncio.sleep(2**attempt)
                     continue
                 if resp.status_code >= 400:
-                    body = ""
-                    try:
-                        body = resp.text[:800]
-                    except Exception:
-                        pass
-                    logger.warning("LLM request failed %s (model=%s) body=%s", resp.status_code, model, body)
+                    logger.warning("LLM request failed status=%s model=%s", resp.status_code, model)
                     # 400 is not retryable — try next model immediately
                     return None
                 resp.raise_for_status()
@@ -180,13 +169,12 @@ class LLMClient:
                     return None
                 await asyncio.sleep(2**attempt)
             except httpx.HTTPError as e:
-                body = ""
-                try:
-                    if resp is not None:
-                        body = resp.text[:800]
-                except Exception:
-                    pass
-                logger.warning("LLM request failed (model=%s): %s body=%s", model, e, body)
+                logger.warning(
+                    "LLM request failed status=%s model=%s type=%s",
+                    resp.status_code if resp is not None else None,
+                    model,
+                    type(e).__name__,
+                )
                 return None
         return None
 

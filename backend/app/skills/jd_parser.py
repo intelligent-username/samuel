@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 import re
@@ -19,12 +18,6 @@ def _load_prompt_cached(path_str: str) -> str:
     return Path(path_str).read_text(encoding="utf-8")
 
 
-try:
-    _PROMPT_TEMPLATE = SKILL_FILE.read_text(encoding="utf-8")
-except OSError:
-    _PROMPT_TEMPLATE = ""
-
-
 class JDParserSkill:
     """Parse a job description into structured requirements using an LLM."""
 
@@ -34,21 +27,15 @@ class JDParserSkill:
         Args:
             jd_text: The raw job description text.
             llm: An initialized LLM client.
-            debug_dir: Optional directory for debug output.
+            debug_dir: Retained for compatibility.
 
         Returns:
             A JDRequirements model with extracted skills, seniority, keywords, etc.
         """
-        template = _PROMPT_TEMPLATE or _load_prompt_cached(str(SKILL_FILE))
-        prompt = template.replace("{{JD_TEXT}}", jd_text)
+        template = _load_prompt_cached(str(SKILL_FILE))
+        prompt = template.replace("{{JD_TEXT}}", json.dumps(jd_text))
         result = await llm.complete(prompt, response_model=JDRequirements)
-        normed = _coerce_result(result)
-        if debug_dir:
-            debug_path = Path(debug_dir) / "step1_jd_parser.json"
-            debug_path.parent.mkdir(parents=True, exist_ok=True)
-            payload = {"prompt": prompt, "response": normed.model_dump()}
-            await asyncio.to_thread(debug_path.write_text, json.dumps(payload, indent=2))
-        return normed
+        return _coerce_result(result)
 
 
 def _coerce_result(result: object) -> JDRequirements:
@@ -58,7 +45,7 @@ def _coerce_result(result: object) -> JDRequirements:
         return _from_dict(result)
     if isinstance(result, JDRequirements):
         return _normalize_requirements(result)
-    return _normalize_requirements(JDRequirements(**result))  # type: ignore[arg-type]
+    return _from_dict({})
 
 
 def _from_string(text: str) -> JDRequirements:
@@ -69,20 +56,21 @@ def _from_string(text: str) -> JDRequirements:
 
 
 def _from_dict(data: dict) -> JDRequirements:
-    data.setdefault("hard_requirements", [])
-    data.setdefault("preferred_skills", [])
-    data.setdefault("seniority_level", "mid")
-    data.setdefault("red_flags", [])
-    data.setdefault("keywords", [])
-    data.setdefault("experience_requirements", [])
-    data.setdefault("education_requirements", [])
-    data.setdefault("aliases", {})
+    data = dict(data)
+    for key in ("hard_requirements", "preferred_skills", "red_flags", "keywords",
+                "experience_requirements", "education_requirements"):
+        value = data.get(key)
+        data[key] = [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+    if not isinstance(data.get("seniority_level"), str):
+        data["seniority_level"] = "mid"
+    if not isinstance(data.get("aliases"), dict):
+        data["aliases"] = {}
     try:
         fields = JDRequirements.model_fields
         candidate = JDRequirements(**{k: data[k] for k in fields if k in data})
-    except Exception as ve:
-        logger.warning("JD parser fallback validation failed: %s", ve)
-        raise RuntimeError(f"JD parser could not extract structured requirements: {ve}") from ve
+    except ValueError:
+        logger.warning("JD parser validation failed")
+        return _fallback_from_text("")
     return _normalize_requirements(candidate)
 
 
