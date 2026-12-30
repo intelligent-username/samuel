@@ -1,10 +1,10 @@
 """Parser header matrix, fallback-empty, and writer inference tests."""
 
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.schemas import RewrittenResumeSections
 from app.services.pdf_extractor import extract_sections, replace_sections_in_text
 from app.skills.resume_writer import ResumeWriterSkill
 
@@ -63,26 +63,28 @@ async def test_writer_infers_with_evidence():
     skills_section = "Python, Git"
     projects_section = (
         f"Data Engineering Intern at {EMPLOYER} ({DATE_START} - {DATE_END})\n"
-        "- Built ETL pipelines processing sales data\n"
-        "- Created dashboards for business metrics\n"
-        "- Wrote queries for reporting"
+        "- Used Postgres to store audit logs."
     )
     jd_requirements = {
         "keywords": ["python", "sql", "pandas"],
         "hard_requirements": ["sql"],
         "preferred_skills": ["pandas"],
     }
-    ranked = [{"name": "etl-pipeline", "description": "ETL sales pipeline"}]
-    inferred_skills = "Python, SQL, pandas, ETL, Data Analysis"
-    inferred_projects = (
-        f"Data Engineering Intern at {EMPLOYER} ({DATE_START} - {DATE_END})\n"
-        "- Built ETL pipelines with SQL queries over sales data\n"
-        "- Used pandas for data analysis and dashboards"
-    )
+    ranked = [{"name": "audit", "description": "SQL audit logs", "languages": ["SQL"]}]
+
+    async def complete(prompt, response_model):
+        evidence = json.loads(prompt.splitlines()[-1])["evidence"]
+        if "skill_ids" in response_model.model_fields:
+            return response_model(skill_ids=[item["id"] for item in evidence])
+        project = evidence[0]
+        return response_model(projects=[{
+            "project_id": project["id"],
+            "bullets": [{"fact_id": project["facts"][0]["id"],
+                         "text": "Stored audit logs using PostgreSQL."}],
+        }])
+
     mock_llm = MagicMock()
-    mock_llm.complete = AsyncMock(
-        return_value=RewrittenResumeSections(skills=inferred_skills, projects=inferred_projects)
-    )
+    mock_llm.complete = AsyncMock(side_effect=complete)
     result = await ResumeWriterSkill().run(
         skills_section=skills_section,
         projects_section=projects_section,
@@ -93,10 +95,10 @@ async def test_writer_infers_with_evidence():
     )
     skills_low = result["skills"].lower()
     assert "sql" in skills_low
-    assert "pandas" in skills_low
+    assert "pandas" not in skills_low
     assert "python" in skills_low
     assert EMPLOYER in result["projects"]
     assert DATE_START in result["projects"]
     assert DATE_END in result["projects"]
-    assert "Google" not in result["projects"]
-    assert mock_llm.complete.await_count == 1
+    assert "Stored audit logs using PostgreSQL." in result["projects"]
+    assert mock_llm.complete.await_count == 2
