@@ -23,6 +23,10 @@ import { COPIED_TOAST_MS } from "@/lib/constants";
 
 export default function ResultsPage() {
   const params = useParams<{ id: string }>();
+  return <ResultsContent key={params.id} params={params} />;
+}
+
+function ResultsContent({ params }: { params: { id: string } }) {
   const router = useRouter();
 
   const {
@@ -57,10 +61,6 @@ export default function ResultsPage() {
   const [loadingJd, setLoadingJd] = useState(false);
   const [copiedJd, setCopiedJd] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    setDownloadError(null);
-  }, [params.id]);
 
   useEffect(() => {
     return () => {
@@ -101,6 +101,7 @@ export default function ResultsPage() {
         .then((gen) => {
           if (gen.job_description_text) setJobDescription(gen.job_description_text);
         })
+        .catch(() => undefined)
         .finally(() => setLoadingJd(false));
     }
     setJdOpen((v) => !v);
@@ -229,7 +230,6 @@ export default function ResultsPage() {
             )}
 
             <ResultsActionBar
-              key={params.id}
               generationId={params.id}
               pdfFileName={pdfFileName}
               jdOpen={jdOpen}
