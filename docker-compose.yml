@@ -63,7 +63,7 @@ services:
     command: pnpm dev
     develop:
       watch:
-        - action: sync
+        - action: sync+restart
           path: ./frontend
           target: /app
           ignore:

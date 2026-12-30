@@ -75,7 +75,6 @@ export default function ResumeUploadSection({
 
   return (
     <div
-      className="nm-card"
       style={{
         flex: 1,
         display: "flex",

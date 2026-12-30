@@ -315,15 +315,16 @@ export default function DashboardPage() {
           />
 
           <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem", height: "100%" }}>
-            <ResumeUploadSection
-              resumes={visibleResumes}
-              selectedResumeId={selectedResumeId}
-              onSelectResume={setSelectedResumeId}
-              onUploadFile={handleUploadFile}
-              onRemoveResume={handleRemoveResumeOption}
-            />
-
-            <AtsThresholdControl value={atsThreshold} onValueChange={setAtsThreshold} />
+            <div className="nm-card" style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
+              <ResumeUploadSection
+                resumes={visibleResumes}
+                selectedResumeId={selectedResumeId}
+                onSelectResume={setSelectedResumeId}
+                onUploadFile={handleUploadFile}
+                onRemoveResume={handleRemoveResumeOption}
+              />
+              <AtsThresholdControl value={atsThreshold} onValueChange={setAtsThreshold} />
+            </div>
 
             <GenerateAction
               generating={generating}

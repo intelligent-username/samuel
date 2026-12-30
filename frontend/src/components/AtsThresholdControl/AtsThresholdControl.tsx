@@ -9,7 +9,7 @@ export default function AtsThresholdControl({ value, onValueChange }: AtsThresho
   const clamp = (n: number) => Math.max(70, Math.min(100, n));
 
   return (
-    <div className="nm-card" style={{ padding: "1rem", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+    <div style={{ padding: "1rem", display: "flex", flexDirection: "column", gap: "0.75rem", borderTop: "1px solid var(--color-border)", marginTop: "0.5rem" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
         <label
           htmlFor="ats-threshold"

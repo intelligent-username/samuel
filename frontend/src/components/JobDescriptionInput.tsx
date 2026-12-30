@@ -240,7 +240,6 @@ export default function JobDescriptionInput({
         display: "flex",
         flexDirection: "column",
         padding: "1.5rem",
-        minHeight: "560px",
       }}
     >
       <h3 style={{ margin: "0 0 0.85rem", fontSize: "1rem", fontWeight: 700 }}>
