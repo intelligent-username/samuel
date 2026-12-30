@@ -1,5 +1,6 @@
 """Owner-only selected resume delivery and cached replay."""
 
+import asyncio
 import json
 import uuid
 from types import SimpleNamespace
@@ -145,3 +146,96 @@ async def test_owner_preview_and_cached_replay(monkeypatch):
     assert payload["ats_scores"] == generation.ats_scores
     assert payload["iterations"] == generation.iterations
     assert payload["rewritten_resume"] == SELECTED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "active"),
+    [("pending", True), ("running", False), ("failed", False), ("completed", False)],
+)
+async def test_stream_rejects_active_or_nonpending_generation(monkeypatch, status, active):
+    generation = fake_generation()
+    generation.status = status
+    generation.rewritten_resume_text = None
+    tasks = {generation.id: asyncio.current_task()} if active else {}
+    monkeypatch.setattr(generate, "active_generation_tasks", tasks)
+    monkeypatch.setattr(generate, "get_session_user_id", lambda request: generation.user_id)
+    db = fake_session(generation)
+
+    with pytest.raises(HTTPException) as exc:
+        await generate.stream_generation(generation.id, fake_request(), db)
+
+    assert exc.value.status_code == 409
+    assert db.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("loser_late", [False, True])
+async def test_pending_stream_race_runs_once_and_closes_loser(monkeypatch, loser_late):
+    generation = fake_generation()
+    generation.status = "pending"
+    generation.ats_threshold = 80
+    generation.ats_max_iterations = 5
+    stale = SimpleNamespace(**vars(generation))
+    retry = SimpleNamespace(**vars(generation))
+    retry.status = "pending"
+    retry.rewritten_resume_text = None
+    user = SimpleNamespace(openrouter_api_key=None)
+    db = MagicMock()
+    db.execute = AsyncMock(side_effect=[
+        SimpleNamespace(scalar_one_or_none=lambda: generation),
+        SimpleNamespace(scalar_one_or_none=lambda: user),
+        SimpleNamespace(scalar_one_or_none=lambda: stale),
+        SimpleNamespace(scalar_one_or_none=lambda: user),
+        SimpleNamespace(scalar_one_or_none=lambda: retry),
+        SimpleNamespace(scalar_one_or_none=lambda: user),
+    ])
+    clients = [SimpleNamespace(close=AsyncMock()) for _ in range(3)]
+    client_factory = MagicMock(side_effect=clients)
+    runs = []
+
+    class FakeOrchestrator:
+        def __init__(self, generation_id, llm, session, ats_provider=None):
+            self.llm = llm
+
+        async def run_with_ats_loop(self, ats_threshold, ats_max_iterations):
+            runs.append(self.llm)
+            yield {"event": "step-start", "data": "started"}
+            yield {"event": "done", "data": "finished"}
+
+    tasks = {}
+    monkeypatch.setattr(generate, "active_generation_tasks", tasks)
+    monkeypatch.setattr(generate, "get_session_user_id", lambda request: generation.user_id)
+    monkeypatch.setattr(generate, "settings", SimpleNamespace(
+        openrouter_api_key="fake", openrouter_key="", groq_api_key=""
+    ))
+    monkeypatch.setattr(generate, "LLMClient", client_factory)
+    monkeypatch.setattr(generate, "Orchestrator", FakeOrchestrator)
+
+    winner = await generate.stream_generation(generation.id, fake_request(), db)
+    loser = await generate.stream_generation(generation.id, fake_request(), db)
+    assert tasks == {}
+    assert await anext(winner.body_iterator) == {"event": "step-start", "data": "started"}
+    registered = tasks[generation.id]
+    assert registered is asyncio.current_task()
+    if not loser_late:
+        assert [event async for event in loser.body_iterator] == []
+        clients[1].close.assert_awaited_once()
+        clients[0].close.assert_not_awaited()
+        assert tasks == {generation.id: registered}
+    assert [event async for event in winner.body_iterator] == [{"event": "done", "data": "finished"}]
+    assert tasks == {}
+    clients[0].close.assert_awaited_once()
+    if loser_late:
+        assert [event async for event in loser.body_iterator] == []
+    assert tasks == {}
+    assert runs == [clients[0]]
+    clients[1].close.assert_awaited_once()
+
+    response = await generate.stream_generation(retry.id, fake_request(), db)
+    assert await anext(response.body_iterator) == {"event": "step-start", "data": "started"}
+    assert tasks[retry.id] is asyncio.current_task()
+    assert [event async for event in response.body_iterator] == [{"event": "done", "data": "finished"}]
+    assert runs == [clients[0], clients[2]]
+    assert tasks == {}
+    clients[2].close.assert_awaited_once()

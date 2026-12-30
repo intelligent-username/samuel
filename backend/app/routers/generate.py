@@ -4,6 +4,7 @@ import logging
 import re
 import urllib.parse
 import uuid
+import weakref
 from functools import lru_cache
 from textwrap import dedent
 
@@ -34,6 +35,13 @@ router = APIRouter(prefix="/generate", tags=["generate"])
 
 # Track running generation tasks so they can be cancelled/stopped on demand
 active_generation_tasks: dict[uuid.UUID, asyncio.Task] = {}
+generation_claims: weakref.WeakValueDictionary[uuid.UUID, asyncio.Event] = weakref.WeakValueDictionary()
+
+
+def _invalidate_generation_claim(generation_id: uuid.UUID) -> None:
+    claim = generation_claims.pop(generation_id, None)
+    if claim is not None:
+        claim.set()
 
 
 @router.post("/")
@@ -110,6 +118,8 @@ async def stream_generation(
     if not user_id:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
+    # Share a claim across preflights, including delayed lookups.
+    claim = generation_claims.setdefault(generation_id, asyncio.Event())
     result = await db.execute(
         select(Generation)
         .where(Generation.id == generation_id, Generation.user_id == user_id)
@@ -148,7 +158,9 @@ async def stream_generation(
 
         return EventSourceResponse(cached_event_generator(), headers={"Cache-Control": "no-store"})
 
-    # --- Live path: only for pending/running ---
+    if generation.status != "pending" or generation_id in active_generation_tasks or claim.is_set():
+        raise HTTPException(status_code=409, detail="Generation is not available to start")
+
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -178,8 +190,11 @@ async def stream_generation(
 
     async def event_generator():
         current_task = asyncio.current_task()
-        if current_task:
-            active_generation_tasks[generation_id] = current_task
+        if generation_id in active_generation_tasks or claim.is_set() or current_task is None:
+            await llm.close()
+            return
+        claim.set()
+        active_generation_tasks[generation_id] = current_task
         try:
             async for event in orchestrator.run_with_ats_loop(
                 ats_threshold=generation.ats_threshold, ats_max_iterations=generation.ats_max_iterations
@@ -218,7 +233,10 @@ async def stream_generation(
                 logger.error("Failed to persist generation status: %s", type(exc).__name__)
             yield {"event": "error", "data": json.dumps({"message": "Generation failed"})}
         finally:
-            active_generation_tasks.pop(generation_id, None)
+            if active_generation_tasks.get(generation_id) is current_task:
+                active_generation_tasks.pop(generation_id, None)
+            if generation_claims.get(generation_id) is claim:
+                generation_claims.pop(generation_id, None)
             await llm.close()
 
     return EventSourceResponse(event_generator(), headers={"Cache-Control": "no-store"})
@@ -243,6 +261,7 @@ async def stop_generation(
         raise HTTPException(status_code=404, detail="Generation not found")
 
     # Cancel active asyncio task if running
+    _invalidate_generation_claim(generation_id)
     task = active_generation_tasks.pop(generation_id, None)
     if task and not task.done():
         task.cancel()
@@ -273,6 +292,7 @@ async def retry_generation(
         raise HTTPException(status_code=404, detail="Generation not found")
 
     # Cancel any previous task if lingering
+    _invalidate_generation_claim(generation_id)
     task = active_generation_tasks.pop(generation_id, None)
     if task and not task.done():
         task.cancel()

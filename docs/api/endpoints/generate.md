@@ -100,6 +100,10 @@ curl -X POST "http://localhost:8000/generate/" \
 
 Returns a Server-Sent Events (SSE) stream for an authenticated owner. Missing sessions receive `401`; absent or non-owned generations receive `404`. Live streams emit progress events, while completed generations replay cached step summaries and results.
 
+Completed generations with rewritten text replay first. Otherwise, an active generation or a non-pending state returns `409`. The conflict guard is process-local; an overlapping stream can also close before emitting events.
+
+On a stream interruption, the frontend checks `GET /history/{id}` with backoff while the generation is pending or running. Completed results can be replayed. Restart failed or incomplete results explicitly with `POST /generate/{id}/retry` before reconnecting.
+
 The pipeline parses the JD, ranks verified synced repositories, rewrites supported sections, and runs a deterministic ATS check. The writer makes separate evidence-based calls for Skills and Projects when supported, grouped under the `resume_writer` step. The score estimates match; it does not predict a real ATS decision.
 
 ### Path Parameters
