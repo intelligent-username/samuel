@@ -33,14 +33,14 @@ async def sync_repos(request: Request, db: AsyncSession = Depends(get_db)) -> di
     try:
         token = decrypt(user.github_access_token)
     except Exception as e:
-        logger.error("Failed to decrypt GitHub token for user %s: %s", user.id, e)
-        raise HTTPException(status_code=500, detail="Failed to decrypt stored credentials")
+        logger.error("Failed to decrypt GitHub token: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to decrypt stored credentials") from e
 
     try:
         repos_data, avatar_url = await fetch_user_repos(token, user.github_username)
     except Exception as e:
-        logger.exception("GitHub sync error")
-        raise HTTPException(status_code=502, detail=f"GitHub sync failed: {type(e).__name__}: {e}")
+        logger.error("GitHub sync failed: %s", type(e).__name__)
+        raise HTTPException(status_code=502, detail="GitHub sync failed") from e
 
     now = datetime.now(timezone.utc)
     ids = [r["github_repo_id"] for r in repos_data]

@@ -6,16 +6,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.generation import Generation
-
 from app.config import settings
 from app.database import get_db
+from app.models.generation import Generation
 from app.models.resume import Resume
 from app.models.user import User
 from app.schemas import ResumeResponse
 from app.services.auth import get_session_user_id
 from app.services.encryption import encrypt
-from app.services.pdf_extractor import extract_text_from_pdf, extract_sections
+from app.services.pdf_extractor import extract_sections, extract_text_from_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +46,8 @@ async def upload_resume(request: Request, file: UploadFile, db: AsyncSession = D
         # remove internal flags before returning
         preview = {k: v for k, v in sections.items() if k in ("skills", "projects")}
     except Exception as e:
-        logger.warning("PDF extraction failed: %s", e)
-        raise HTTPException(status_code=400, detail="Failed to extract PDF text")
+        logger.warning("PDF extraction failed: %s", type(e).__name__)
+        raise HTTPException(status_code=400, detail="Failed to extract PDF text") from e
 
     resume = Resume(
         user_id=user_id,
@@ -113,19 +112,6 @@ async def list_resumes(request: Request, db: AsyncSession = Depends(get_db)) -> 
         select(Resume).where(Resume.user_id == user_id).order_by(Resume.created_at.desc())
     )
     resumes = result.scalars().all()
-
-    # Backfill missing pdf_content for resumes created before migration 005
-    from pathlib import Path
-    fallback_path = Path(__file__).parent.parent / "assets" / "resume.pdf"
-    if fallback_path.exists():
-        fallback_bytes = fallback_path.read_bytes()
-        updated = False
-        for r in resumes:
-            if not r.pdf_content:
-                r.pdf_content = fallback_bytes
-                updated = True
-        if updated:
-            await db.commit()
 
     return [ResumeResponse.model_validate(r) for r in resumes]
 

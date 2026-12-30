@@ -1,9 +1,11 @@
 """Tests for ATSRegistry."""
 
-import pathlib
+import pytest
 
+from app.config import settings
 from app.schemas.ats import ATSResult
 from app.services.ats_base import ATSProvider
+from app.services.ats_llm_adapter import ATSLLMAdapter
 from app.services.ats_registry import ATSRegistry
 
 
@@ -83,9 +85,17 @@ def test_get_default_no_provider_raises():
         settings.ats_provider = original  # type: ignore[assignment]
 
 
-def test_checklist_comment_exists():
-    text = pathlib.Path("backend/app/main.py").read_text(encoding="utf-8")
-    assert "CHECKLIST: verify registry.get_default()" in text
+@pytest.mark.asyncio
+async def test_default_registry_selects_structured_adapter_offline(monkeypatch):
+    monkeypatch.setattr(settings, "ats_provider", "llm")
+    registry = ATSRegistry()
+    provider = registry.get_default()
+    assert isinstance(provider, ATSLLMAdapter)
+    assert registry.get("llm") is provider
+    result = await provider.evaluate(b"", "Python", "Skills\nPython\nProjects\nBuilt an API.")
+    assert isinstance(result, ATSResult)
+    assert result.details is not None
+    assert "keyword_coverage" in result.details["breakdown"]
 
 
 def test_no_secret_logging(caplog):
