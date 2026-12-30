@@ -1,13 +1,18 @@
 import html as html_module
-import re
+import json
 from functools import lru_cache
+from io import BytesIO
 from textwrap import dedent
+
+import fitz
 
 
 _CSS = dedent("""
-    body { font-family: 'Helvetica', 'Arial', sans-serif; font-size: 11pt; line-height: 1.5; margin: 0.75in; color: #1a1a1a; }
+    body { font-family: 'Helvetica', 'Arial', sans-serif; font-size: 11pt;
+           line-height: 1.5; margin: 0.75in; color: #1a1a1a; }
     h1 { font-size: 18pt; margin-bottom: 4pt; }
-    h2 { font-size: 13pt; border-bottom: 1px solid #333; padding-bottom: 3pt; margin-top: 16pt; margin-bottom: 6pt; }
+    h2 { font-size: 13pt; border-bottom: 1px solid #333; padding-bottom: 3pt;
+         margin-top: 16pt; margin-bottom: 6pt; }
     h3 { font-size: 11pt; font-weight: bold; margin-top: 8pt; }
     ul { margin: 4pt 0; padding-left: 18pt; }
     li { margin-bottom: 2pt; }
@@ -18,36 +23,15 @@ _CSS = dedent("""
 
 @lru_cache(maxsize=128)
 def _text_to_html(text: str) -> str:
-    """Turn resume text into HTML for preview and WeasyPrint fallback.
-
-    Recovers JSON shaped as {"skills": ..., "projects": ...} via
-    extract_json with regex fallback, then maps markdown lines to HTML."""
+    """Turn resume text into HTML for preview and PDF rendering."""
     cleaned_text = text.strip()
-    if '"skills"' in cleaned_text and '"projects"' in cleaned_text:
-        from app.utils.llm import extract_json
-
-        parsed = extract_json(cleaned_text)
-        s_val = None
-        p_val = None
-        if isinstance(parsed, dict):
-            s_val = parsed.get("skills")
-            p_val = parsed.get("projects")
-        if not s_val or not p_val:
-            m_s = re.search(r'"skills"\s*:\s*"(.*?)(?=",\s*"projects"|"\s*\})', cleaned_text, re.DOTALL)
-            m_p = re.search(r'"projects"\s*:\s*"(.*?)(?="\s*\}|\Z)', cleaned_text, re.DOTALL)
-            if m_s:
-                s_val = m_s.group(1).replace(r"\"", '"').replace(r"\n", "\n")
-            if m_p:
-                p_val = m_p.group(1).replace(r"\"", '"').replace(r"\n", "\n")
-        if s_val is not None and p_val is not None:
-            cleaned_text = f"## Skills\n\n{str(s_val).strip()}\n\n## Projects\n\n{str(p_val).strip()}"
-
-    cleaned_text = re.sub(r"(?i)\n*##\s*projects\s*$", "", cleaned_text.strip())
-    if not re.search(r"(?i)##\s*projects", cleaned_text):
-        match = re.search(r"\n(?=###\s+)", cleaned_text)
-        if match:
-            idx = match.start()
-            cleaned_text = cleaned_text[:idx] + "\n\n## Projects\n" + cleaned_text[idx:]
+    try:
+        parsed = json.loads(cleaned_text)
+    except (ValueError, TypeError):
+        parsed = None
+    if (isinstance(parsed, dict) and set(parsed) == {"skills", "projects"}
+            and all(isinstance(parsed[key], str) for key in parsed)):
+        cleaned_text = f"## Skills\n\n{parsed['skills']}\n\n## Projects\n\n{parsed['projects']}"
 
     lines = cleaned_text.split("\n")
     parts: list[str] = []
@@ -77,11 +61,11 @@ def _text_to_html(text: str) -> str:
                 parts.append("</ul>")
                 in_ul = False
             parts.append(f"<h3>{html_module.escape(stripped[4:])}</h3>")
-        elif stripped.startswith(("- ", "• ", "* ", "•", "-")):
+        elif stripped.startswith(("- ", "• ", "* ", "▪ ", "– ", "· ")):
             if not in_ul:
                 parts.append("<ul>")
                 in_ul = True
-            content = stripped.lstrip("•-* ").strip()
+            content = stripped[2:].strip()
             parts.append(f"<li>{html_module.escape(content)}</li>")
         else:
             if in_ul:
@@ -116,8 +100,24 @@ def render_resume_to_pdf(resume_text: str) -> bytes:
     """Render resume_text to PDF bytes via WeasyPrint preserving CSS."""
     try:
         from weasyprint import HTML
-    except ImportError as e:
-        raise RuntimeError("weasyprint not installed") from e
+    except (ImportError, OSError):
+        return _render_with_fitz(resume_text)
     resume_html = _text_to_html(resume_text)
     html_content = _build_html(resume_html)
     return HTML(string=html_content).write_pdf()
+
+
+def _render_with_fitz(resume_text: str) -> bytes:
+    buffer = BytesIO()
+    writer = fitz.DocumentWriter(buffer)
+    story = fitz.Story(html=_build_html(_text_to_html(resume_text)))
+    page_rect = fitz.paper_rect("a4")
+    body_rect = page_rect + (36, 36, -36, -36)
+    more = True
+    while more:
+        device = writer.begin_page(page_rect)
+        more, _ = story.place(body_rect)
+        story.draw(device)
+        writer.end_page()
+    writer.close()
+    return buffer.getvalue()

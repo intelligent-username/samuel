@@ -1,6 +1,10 @@
 from app.utils.pdf_fonts import wrap_to_pixel_width
 
 
+def _fits_width(lines: list[str], font, size: float, width: float) -> bool:
+    return width > 0 and all(font.text_length(line, fontsize=size) <= width for line in lines)
+
+
 def collect_ruling_lines(page) -> list[dict]:
     """Collect all horizontal ruling lines on the page to restore after redaction."""
     saved_lines = []
@@ -40,7 +44,7 @@ def restore_ruling_lines(page, saved_lines: list[dict]) -> None:
             pass
 
 
-def insert_section_text(page, profile: dict, text: str) -> None:
+def insert_section_text(page, profile: dict, text: str) -> bool:
     """Write replacement text line-by-line, filling margins precisely with true font metrics."""
     sub = profile["subheader_style"]
     body = profile["body_style"]
@@ -55,14 +59,15 @@ def insert_section_text(page, profile: dict, text: str) -> None:
     current_y = profile["y_body_start"]
     y_limit = profile["y_bottom"]
 
-    sub_avail = max(100.0, right_margin - left_margin)
-    body_avail = max(100.0, right_margin - left_margin)
-    bullet_avail = max(100.0, right_margin - text_x)
+    right_margin = min(right_margin, page.rect.width)
+    sub_avail = right_margin - left_margin
+    body_avail = right_margin - left_margin
+    bullet_avail = right_margin - text_x
 
     for raw_line in text.splitlines():
         stripped = raw_line.strip()
-        if current_y > y_limit:
-            break
+        if current_y + body.size * 0.3 > y_limit:
+            return False
 
         if not stripped:
             current_y += line_spacing * 0.5
@@ -70,14 +75,20 @@ def insert_section_text(page, profile: dict, text: str) -> None:
 
         # Sub-header (project title)
         is_subheader = stripped.startswith(("### ", "## "))
-        is_pipe_title = ("|" in stripped and len(stripped.split()) <= 15 and not stripped.startswith(("- ", "• ", "* ", "– ")))
+        is_pipe_title = (
+            "|" in stripped
+            and len(stripped.split()) <= 15
+            and not stripped.startswith(("- ", "• ", "* ", "– "))
+        )
 
         if is_subheader or is_pipe_title:
             label = stripped.lstrip("#").strip().strip("*")
             wrapped_lines = wrap_to_pixel_width(label, sub.font_obj, sub.size, sub_avail)
+            if not _fits_width(wrapped_lines, sub.font_obj, sub.size, sub_avail):
+                return False
             for wrapped in wrapped_lines:
-                if current_y > y_limit:
-                    break
+                if current_y + sub.size * 0.3 > y_limit:
+                    return False
                 page.insert_text(
                     (left_margin, current_y), wrapped,
                     fontsize=sub.size, fontname=sub.font, color=sub.color,
@@ -96,9 +107,11 @@ def insert_section_text(page, profile: dict, text: str) -> None:
             )
 
             wrapped_lines = wrap_to_pixel_width(bullet_content, body.font_obj, body.size, bullet_avail)
+            if not _fits_width(wrapped_lines, body.font_obj, body.size, bullet_avail):
+                return False
             for wrapped in wrapped_lines:
-                if current_y > y_limit:
-                    break
+                if current_y + body.size * 0.3 > y_limit:
+                    return False
                 page.insert_text(
                     (text_x, current_y), wrapped,
                     fontsize=body.size, fontname=body.font, color=body.color,
@@ -108,11 +121,14 @@ def insert_section_text(page, profile: dict, text: str) -> None:
 
         # Regular text line (e.g. Skills: Languages: Python, ...)
         wrapped_lines = wrap_to_pixel_width(stripped, body.font_obj, body.size, body_avail)
+        if not _fits_width(wrapped_lines, body.font_obj, body.size, body_avail):
+            return False
         for wrapped in wrapped_lines:
-            if current_y > y_limit:
-                break
+            if current_y + body.size * 0.3 > y_limit:
+                return False
             page.insert_text(
                 (left_margin, current_y), wrapped,
                 fontsize=body.size, fontname=body.font, color=body.color,
             )
             current_y += line_spacing
+    return True

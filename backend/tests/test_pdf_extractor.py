@@ -1,5 +1,14 @@
-import pytest
-from app.services.pdf_extractor import extract_sections, _normalize_header, _extract_section
+import fitz
+
+from app.services.pdf_extractor import (
+    _extract_section,
+    _normalize_header,
+    extract_sections,
+    pdf_matches_text,
+    replace_sections_in_text,
+    rewrite_pdf_layout,
+)
+from app.services.pdf_renderer import _render_with_fitz, _text_to_html
 
 
 def test_core_competencies_header():
@@ -49,24 +58,22 @@ def test_normalize_header():
 
 
 def test_fallback_when_empty():
-    """Test fallback to full text when no sections detected."""
+    """Keep editable sections empty when no headings are detected."""
     text = "Jane Doe\nSoftware Engineer\n5+ years experience\nPython, FastAPI, React"
     sections = extract_sections(text)
-    # Should have fallback content in skills
     assert isinstance(sections["skills"], str)
-    assert sections["skills"] != ""
+    assert sections["skills"] == ""
     assert sections.get("_fallback") is True
-    assert "Jane Doe" in sections["skills"]
     # Projects should be empty
     assert sections["projects"] == ""
 
 
 def test_fallback_truncated():
-    """Test that fallback text is truncated to ~4000 chars."""
+    """Keep long unstructured text out of editable sections."""
     long_text = "A" * 5000  # Create text longer than 4000 chars
     sections = extract_sections(long_text)
     assert isinstance(sections["skills"], str)
-    assert len(sections["skills"]) <= 4000
+    assert sections["skills"] == ""
     assert sections.get("_fallback") is True
 
 
@@ -108,7 +115,7 @@ Passionate about clean code and system architecture."""
     sections = extract_sections(text)
     assert sections.get("_fallback") is True
     assert isinstance(sections["skills"], str)
-    assert sections["skills"] != ""  # Should contain fallback text
+    assert sections["skills"] == ""
     assert sections["projects"] == ""
 
 
@@ -135,3 +142,84 @@ def test_empty_languages_still_works():
     assert sections["skills"] != ""
     assert isinstance(sections["projects"], str)
     assert sections["projects"] != ""
+
+
+def test_preserves_other_sections_and_line_endings():
+    original = "Jane\r\n## Skills\r\nLanguages: Python\r\n\r\n## Volunteer Work\r\nHelping\r\n"
+    result = replace_sections_in_text(original, "C++, C#", "")
+    assert result == "Jane\r\n## Skills\r\nC++, C#\r\n\r\n## Volunteer Work\r\nHelping\r\n"
+    assert replace_sections_in_text(result, "C++, C#", "") == result
+    assert replace_sections_in_text(original, "", "") == original
+
+
+def test_ambiguous_sections_remain_unchanged():
+    original = "Skills\nPython\nTechnical Skills\nRust\n"
+    assert replace_sections_in_text(original, "Go", "") == original
+
+
+def test_supported_missing_section_added_once():
+    original = "Jane\nExperience\nEngineer\n"
+    result = replace_sections_in_text(original, "Python", "")
+    assert replace_sections_in_text(result, "Python", "") == result
+    assert result.startswith(original)
+
+
+def test_pdf_roundtrip_and_agreement():
+    text = "Jane\n\n## Skills\nC++, C#\n\n## Experience\nEngineer"
+    pdf = _render_with_fitz(text)
+    assert pdf_matches_text(pdf, text)
+    assert not pdf_matches_text(pdf, text.replace("C++", "C"))
+    assert not pdf_matches_text(pdf, text + " extra")
+
+
+def test_layout_patch_fails_safely_when_section_missing():
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Jane")
+    source = doc.tobytes()
+    doc.close()
+    assert rewrite_pdf_layout(source, "## Skills\nPython") == b""
+
+
+def test_renderer_preserves_subheadings_and_surrounding_text():
+    result = _text_to_html('Jane\n### Work\n"skills" and "projects"\n## Projects')
+    assert "Jane" in result and "Work" in result and "Projects" in result
+
+
+def test_bold_colon_heading_and_missing_terminal_newline():
+    original = "**Skills:**"
+    result = replace_sections_in_text(original, "C++, C#", "")
+    assert result == "**Skills:**\nC++, C#"
+    assert extract_sections(result)["skills"] == "C++, C#"
+    assert replace_sections_in_text(result, "C++, C#", "") == result
+
+
+def test_protected_unmarked_headings():
+    for heading in ("Volunteering", "Leadership", "Additional Experience", "Interests", "Honors", "Training"):
+        original = f"Skills\nPython\n\n{heading}\nKeep this exact text\n"
+        result = replace_sections_in_text(original, "C#", "")
+        assert result == f"Skills\nC#\n\n{heading}\nKeep this exact text\n"
+        assert extract_sections(original)["skills"] == "Python"
+
+
+def test_bullet_reading_order_and_technical_punctuation():
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((72, 72), "Skills")
+        page.insert_text((72, 90), chr(183))
+        page.insert_text((90, 90), "C++ and C#")
+        pdf = doc.tobytes()
+    assert pdf_matches_text(pdf, "## Skills\n- C++ and C#")
+    assert not pdf_matches_text(pdf, "## Skills\n- C and C#")
+    assert not pdf_matches_text(pdf, "## Skills\n- C++ and C")
+
+
+def test_fallback_renders_bullets_and_preserves_neighbors():
+    text = "Jane\n\n## Skills\n- C++\n- C#\n\n## Volunteering\nMentor"
+    pdf = _render_with_fitz(text)
+    assert pdf_matches_text(pdf, text)
+    assert not pdf_matches_text(pdf, text.replace("Mentor", ""))
+
+
+def test_renderer_does_not_treat_hyphenated_text_as_bullet():
+    assert "<p>-legacy-tool</p>" in _text_to_html("-legacy-tool")

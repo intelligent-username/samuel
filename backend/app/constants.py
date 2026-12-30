@@ -5,7 +5,7 @@ SKILLS_HEADERS = {
     "skill", "skills",
     "technical skills", "technical expertise",
     "core competencies", "core skills",
-    "key skills", "skills & tools", "skills & abilities",
+    "key skills", "skills & tools", "skills & abilities", "skills and tools", "skills and abilities",
     "technologies", "technical proficiencies", "programming skills",
     "skills summary",
     "tech stack", "technology stack", "technical stack", "stack",
@@ -41,9 +41,12 @@ JD_PERSIST_DEBOUNCE_MS = 500
 ANY_HEADER_RE = re.compile(
     r"^(?:"
     r"experience|work\s+experience|professional\s+experience|"
-    r"employment(?:\s+history)?|work\s+history|"
+    r"employment(?:\s+history)?|work\s+history|additional\s+experience|"
     r"education|certifications?|awards?|publications?|languages?|"
     r"summary|objective|about|contact|references?|"
+    r"volunteer(?:ing|\s+(?:work|experience))?|leadership(?:\s+experience)?|"
+    r"interests?|honou?rs?(?:\s+and\s+awards)?|training|professional\s+development|"
+    r"activities|extracurricular(?:\s+activities)?|affiliations?|memberships?|"
     r"skills?|technical\s+skills|technical\s+expertise|"
     r"core\s+(?:competencies|skills|expertise)|key\s+skills|"
     r"skills\s*(?:&|and)\s*(?:tools|abilities)|technologies|"

@@ -1,18 +1,13 @@
 import asyncio
-import difflib
 import re
 
 import fitz  # PyMuPDF
 
-from app.constants import (
-    ANY_HEADER_RE,
-    PROJECTS_HEADERS,
-    SKILLS_HEADERS,
-    _ANY_HEADER,
-)
+from app.constants import PROJECTS_HEADERS, SKILLS_HEADERS
 from app.utils.pdf_layout import (
     collect_ruling_lines,
     insert_section_text,
+    is_section_header,
     normalize_header,
     profile_section,
     restore_ruling_lines,
@@ -21,39 +16,29 @@ from app.utils.pdf_layout import (
 _normalize_header = normalize_header
 
 
-def _strip_markdown(line: str) -> str:
-    return line.lstrip("#*").strip()
-
-
-def _matches_target(norm: str, targets: set[str]) -> bool:
-    if norm in targets:
-        return True
-    if len(norm) < 30 and any(h in norm for h in targets):
-        return True
-    return any(
-        difflib.SequenceMatcher(None, norm, h).ratio() >= 0.85 for h in targets
-    )
-
-
-def _is_any_header(stripped: str) -> bool:
-    if _ANY_HEADER.match(stripped):
-        return True
-    cleaned = _strip_markdown(stripped)
-    return cleaned != stripped and bool(_ANY_HEADER.match(cleaned))
-
-
 def extract_text_from_pdf(content: bytes) -> str:
     """Extract all text from a PDF document."""
     return _extract_text_from_pdf_sync(content)
 
 
 def _extract_text_from_pdf_sync(content: bytes) -> str:
-    doc = fitz.open(stream=content, filetype="pdf")
-    text_parts = []
-    for page in doc:
-        text_parts.append(page.get_text())
-    doc.close()
+    with fitz.open(stream=content, filetype="pdf") as doc:
+        text_parts = [page.get_text(sort=True) for page in doc]
     return "\n".join(text_parts).strip()
+
+
+def _comparable_text(text: str) -> str:
+    text = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]+", "", text)
+    text = re.sub(r"(?m)^[ \t]*(?:[•▪·●◦‣][ \t]*|[-*–][ \t]+)", "", text)
+    text = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", text)
+    return re.sub(r"\s+", "", text)
+
+
+def pdf_matches_text(pdf_bytes: bytes, full_text: str) -> bool:
+    try:
+        return _comparable_text(_extract_text_from_pdf_sync(pdf_bytes)) == _comparable_text(full_text)
+    except (ValueError, RuntimeError):
+        return False
 
 
 async def extract_text_from_pdf_async(content: bytes) -> str:
@@ -87,102 +72,87 @@ def _rewrite_pdf_layout_sync(
     if not original_pdf_bytes:
         return b""
 
-    doc = fitz.open(stream=original_pdf_bytes, filetype="pdf")
-    if len(doc) == 0:
-        return original_pdf_bytes
-
     skills_text, projects_text = _split_rewritten_sections(rewritten_text)
+    original_text = _extract_text_from_pdf_sync(original_pdf_bytes)
+    expected = replace_sections_in_text(original_text, skills_text, projects_text)
+    with fitz.open(stream=original_pdf_bytes, filetype="pdf") as doc:
+        if not len(doc):
+            return b""
+        output_bytes = _patch_document(doc, skills_text, projects_text)
+    return output_bytes if output_bytes and pdf_matches_text(output_bytes, expected) else b""
 
+
+def _patch_document(doc, skills_text: str, projects_text: str) -> bytes:
+    found = [0, 0]
     for page in doc:
         saved_lines = collect_ruling_lines(page)
 
-        for headers, replacement_text in [
+        for index, (headers, replacement_text) in enumerate([
             (SKILLS_HEADERS, skills_text),
             (PROJECTS_HEADERS, projects_text),
-        ]:
+        ]):
             if not replacement_text.strip():
                 continue
 
             profile = profile_section(page, headers, doc=doc)
             if not profile:
                 continue
+            found[index] += 1
 
             rect = fitz.Rect(0, profile["y_clear_start"], page.rect.width, profile["y_bottom"])
 
-            try:
-                page.add_redact_annot(rect, fill=(1, 1, 1))
-                page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
-            except Exception:
-                pass
-
-            try:
-                page.draw_rect(rect, color=(1, 1, 1), fill=(1, 1, 1), width=0)
-            except Exception:
-                pass
-
-            insert_section_text(page, profile, replacement_text)
+            page.add_redact_annot(rect, fill=(1, 1, 1))
+            page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
+            if not insert_section_text(page, profile, replacement_text):
+                return b""
 
         restore_ruling_lines(page, saved_lines)
 
-    output_bytes = doc.tobytes(garbage=4, deflate=True, clean=True)
-    doc.close()
-    return output_bytes
+    if any(text.strip() and count != 1 for text, count in zip((skills_text, projects_text), found)):
+        return b""
+    return doc.tobytes(garbage=4, deflate=True, clean=True)
 
 
 def replace_sections_in_text(original_text: str, new_skills: str, new_projects: str) -> str:
     """Replace skills and projects sections in original extracted resume text, preserving all other sections."""
-    lines = original_text.splitlines()
-    output_lines: list[str] = []
-    capturing_skills = False
-    capturing_projects = False
-    skills_inserted = False
-    projects_inserted = False
-
+    lines = original_text.splitlines(keepends=True)
+    starts = []
+    offset = 0
     for line in lines:
-        stripped = line.strip()
-        norm = _normalize_header(_strip_markdown(stripped))
-
-        is_skills_header = _matches_target(norm, SKILLS_HEADERS)
-        is_projects_header = _matches_target(norm, PROJECTS_HEADERS)
-        is_other_header = _is_any_header(stripped) and not is_skills_header and not is_projects_header
-
-        if is_skills_header:
-            capturing_skills = True
-            capturing_projects = False
-            output_lines.append(line)
-            output_lines.append("")
-            output_lines.append(new_skills.strip())
-            output_lines.append("")
-            skills_inserted = True
+        if is_section_header(line):
+            starts.append((offset, offset + len(line), normalize_header(line)))
+        offset += len(line)
+    edits = []
+    additions = []
+    newline = "\r\n" if "\r\n" in original_text else "\n"
+    for headers, replacement, title in (
+        (SKILLS_HEADERS, new_skills, "Skills"), (PROJECTS_HEADERS, new_projects, "Projects")
+    ):
+        if not replacement.strip():
             continue
-
-        if is_projects_header:
-            capturing_projects = True
-            capturing_skills = False
-            output_lines.append(line)
-            output_lines.append("")
-            output_lines.append(new_projects.strip())
-            output_lines.append("")
-            projects_inserted = True
+        matches = [i for i, entry in enumerate(starts) if entry[2] in headers]
+        if len(matches) > 1:
             continue
-
-        if is_other_header:
-            capturing_skills = False
-            capturing_projects = False
-            output_lines.append(line)
+        body = newline.join(replacement.strip().splitlines())
+        if not matches:
+            additions.append(f"## {title}{newline}{body}{newline}")
             continue
-
-        if capturing_skills or capturing_projects:
-            continue
-
-        output_lines.append(line)
-
-    if not skills_inserted and new_skills.strip():
-        output_lines.append("\n\n## Skills\n" + new_skills.strip())
-    if not projects_inserted and new_projects.strip():
-        output_lines.append("\n\n## Projects\n" + new_projects.strip())
-
-    return "\n".join(output_lines).strip()
+        index = matches[0]
+        start = starts[index][1]
+        end = starts[index + 1][0] if index + 1 < len(starts) else len(original_text)
+        old = original_text[start:end]
+        suffix = re.search(r"(?:\r?\n)*$", old).group()
+        if end < len(original_text) and not suffix:
+            suffix = newline
+        prefix = newline if start and original_text[start - 1] not in "\r\n" else ""
+        edits.append((start, end, prefix + body + suffix))
+    for start, end, body in reversed(sorted(edits, key=lambda edit: edit[0])):
+        original_text = original_text[:start] + body + original_text[end:]
+    for addition in additions:
+        if original_text:
+            original_text += newline if original_text.endswith(("\n", "\r")) else newline * 2
+        original_text += addition
+    return original_text
 
 
 def _split_rewritten_sections(text: str) -> tuple[str, str]:
@@ -234,16 +204,15 @@ def _extract_section(text: str, target_names: set[str]) -> str:
     capturing = False
 
     for line in lines:
-        stripped = line.strip()
-        normalized = _normalize_header(_strip_markdown(stripped))
+        normalized = normalize_header(line)
 
-        if _matches_target(normalized, target_names):
+        if normalized in target_names:
             capturing = True
             result = []
             continue
 
         if capturing:
-            if _is_any_header(stripped) or (stripped.isupper() and len(stripped) > 3 and len(stripped.split()) <= 4):
+            if is_section_header(line):
                 break
             result.append(line)
 

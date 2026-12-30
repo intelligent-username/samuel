@@ -1,4 +1,3 @@
-import difflib
 import re
 
 from app.constants import ANY_HEADER_RE
@@ -13,18 +12,24 @@ __all__ = [
 
 def normalize_header(line: str) -> str:
     """Normalize a header line: strip whitespace, trailing colons, collapse spaces, lowercase."""
-    s = re.sub(r"\s+", " ", line.strip().rstrip(":").strip())
+    s = re.sub(r"^#{1,6}\s+", "", line.strip())
+    s = s.rstrip(":").strip()
+    if s.startswith("**") and s.endswith("**"):
+        s = s[2:-2].strip().rstrip(":").strip()
+    s = re.sub(r"\s+", " ", s)
     return s.lower()
 
 
-def _header_match(norm: str, headers: set[str]) -> bool:
-    if norm in headers:
+def is_section_header(line: str) -> bool:
+    stripped = line.strip()
+    normalized = normalize_header(stripped)
+    if not normalized or ":" in normalized:
+        return False
+    if ANY_HEADER_RE.fullmatch(normalized):
         return True
-    if len(norm) < 40 and any(h in norm for h in headers):
+    if re.match(r"^#{1,2}\s+\S", stripped):
         return True
-    return any(
-        difflib.SequenceMatcher(None, norm, h).ratio() >= 0.85 for h in headers
-    )
+    return bool(re.fullmatch(r"\*\*[^*]+\*\*:?", stripped))
 
 
 def _find_bullet(lines: list[dict], margin_x: float) -> tuple[str, float, float]:
@@ -91,14 +96,12 @@ def profile_section(
 
     # 3. Find the header line
     header_idx = -1
-    header_size = 0.0
     for idx, ln in enumerate(all_lines):
         norm = normalize_fn(ln["text"])
         if not norm:
             continue
-        if _header_match(norm, headers):
+        if norm in headers:
             header_idx = idx
-            header_size = ln["max_size"]
             break
 
     if header_idx == -1:
@@ -145,11 +148,7 @@ def profile_section(
         norm = normalize_fn(ln["text"])
         if not norm:
             continue
-        is_next = bool(any_header_re.match(ln["text"])) or (
-            ln["max_size"] >= header_size - 1.0
-            and len(ln["text"].split()) <= 4
-            and ln["bbox"][1] > y_top + 15.0
-        )
+        is_next = is_section_header(ln["text"])
         if is_next:
             y_bottom = ln["bbox"][1] - 2.0
             break
@@ -170,8 +169,13 @@ def profile_section(
         key = (s.get("font", ""), round(s.get("size", 10), 1))
         font_size_counts[key] = font_size_counts.get(key, 0) + len(s.get("text", ""))
 
-    dominant_font, dominant_size = max(font_size_counts, key=font_size_counts.get) if font_size_counts else ("helv", 10.0)
-    body_spans = [s for s in all_body_spans if s.get("font", "") == dominant_font and abs(s.get("size", 10) - dominant_size) < 0.5]
+    dominant_font, dominant_size = (
+        max(font_size_counts, key=font_size_counts.get) if font_size_counts else ("helv", 10.0)
+    )
+    body_spans = [
+        s for s in all_body_spans
+        if s.get("font", "") == dominant_font and abs(s.get("size", 10) - dominant_size) < 0.5
+    ]
     body_color = body_spans[0].get("color", 0) if body_spans else 0
     body_font_name, body_font_obj = resolve_font(font_registry, dominant_font, is_bold=False)
 
@@ -186,7 +190,10 @@ def profile_section(
         s for s in all_body_spans
         if s.get("font", "") != dominant_font
         or abs(s.get("size", 10) - dominant_size) >= 0.5
-        or (s.get("flags", 0) & (1 << 4) and not (body_spans[0].get("flags", 0) & (1 << 4)) if body_spans else False)
+        or (
+            s.get("flags", 0) & (1 << 4) and not (body_spans[0].get("flags", 0) & (1 << 4))
+            if body_spans else False
+        )
     ]
 
     if not subheader_spans:
