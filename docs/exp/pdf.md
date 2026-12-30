@@ -1,23 +1,19 @@
 # PDF handling
 
-The backend reads and writes resume PDFs with PyMuPDF (`fitz`). WeasyPrint is a fallback only.
+The backend reads resume PDFs with PyMuPDF (`fitz`). PDF layout preservation is best-effort.
 
-## 1. Page sizes
+## 1. Sections
 
-The app accepts US Letter and A4 pages. It warns when Skills or Projects headers are missing and falls back to full text.
+When no editable headings are detected, the app warns that only supported sections can be added. It preserves other resume text.
 
 ## 2. Render path
 
-Primary path is `rewrite_pdf_layout()` in `backend/app/services/pdf_extractor.py`. It edits the source PDF in place. It keeps fonts, icons, layout, and ruling lines. It blanks the Skills and Projects areas and writes new text with matched styles.
+The primary path uses `rewrite_pdf_layout()` in `backend/app/services/pdf_extractor.py` to attempt an in-place edit of Skills and Projects. The result is checked against the full selected text. Original styling and layout are not guaranteed.
 
-Fallback path is `render_resume_to_pdf()` in `backend/app/services/pdf_renderer.py`. It builds a plain PDF with WeasyPrint. It runs only when no source PDF bytes exist. See `backend/app/orchestrator.py:155-163,251-257`.
+If the source is absent or the in-place result fails verification, `render_resume_to_pdf()` in `backend/app/services/pdf_renderer.py` attempts a full-text WeasyPrint reflow. If importing WeasyPrint raises `ImportError` or `OSError`, it uses PyMuPDF instead. A WeasyPrint write failure does not trigger that fallback. The result is verified and may have a different layout. If neither result verifies, the PDF is unavailable; raw source or unrelated assets are not substituted.
 
-The preview endpoint `GET /generate/{id}/preview-html` returns styled HTML for the in-app viewer. The download endpoint defaults to inline display and uses attachment only with `?download=true` or `?download=1`.
+The owner-only preview endpoint `GET /generate/{id}/preview-html` returns styled HTML of the selected text. Download verifies stored bytes or a fresh full-text render. It defaults to inline display and uses attachment only with `?download=true` or `?download=1`.
 
-## 3. Common sense
+## 3. Delivery
 
-Rules the backend follows when writing PDFs:
-
-- Lines wrap instead of running off the page
-- Resumes stay at most 2 pages long
-- No page numbers
+Preview and download return `401` without a session, `404` for an absent or non-owned generation, and `400` if the generation is incomplete or lacks rewritten text. Download returns `503` if no PDF can be verified. Page size and count may change during reflow.

@@ -8,22 +8,18 @@ The JD Parser skill reads the pasted job text. It returns structured needs: hard
 
 ## Step 2: Rank projects
 
-The Project Matcher skill compares cached GitHub repos to those needs. It uses LLM ranking, not vector search. It returns repos ordered by fit, with reasons.
-
-Each project bullet follows this shape:
-
-- What was done
-- Which skill it shows, taken from the job text
-- Why it mattered, in plain terms
+The Project Matcher skill compares synced GitHub repos to those needs. It uses LLM ranking, not vector search. Ranked repo identities are verified against the synced sources.
 
 ## Step 3: Rewrite Skills and Projects
 
-The Resume Writer skill writes new Skills and Projects text. It only uses skills and projects found in the resume or synced repos. It does not invent history.
+The writer makes separate evidence-based calls for Skills and Projects when each has evidence. Skills must be supported by the resume or verified synced repos. Project bullets use project-specific source facts; they cannot invent tools, outcomes, or metrics. The job description guides relevance but is not evidence.
 
 ## Step 4: Check ATS score
 
-A deterministic ATS engine scores the rewritten text. When a threshold is set, the writer refines the text until the score passes or the loop ends. See `backend/app/orchestrator.py:87-142`.
+A deterministic engine estimates the resume's match to the job description. It does not predict a real ATS decision. With a threshold set, retries stop when it is met, scores stagnate, or the iteration cap is reached.
 
 ## Step 5: Return the result
 
-The app stores the rewritten text, the ATS report, and the PDF bytes. The results page shows the preview and the ATS score.
+The highest-scoring valid rewrite is selected, with the first kept on ties. Its text, report, and PDF correspond; attempt scores remain in chronological order.
+
+PDF layout preservation is best-effort. A verified in-place rewrite is preferred; otherwise, a verified full-text reflow is attempted. The PDF is unavailable if neither succeeds.

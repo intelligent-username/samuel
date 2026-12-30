@@ -2,9 +2,9 @@
 
 ![Saul and David by Rembrandt, 1651](docs/imgs/cover.jpg)
 
-LLM-based resume writer. Syncs GitHub repos, runs LLM-ranked matching, tailors resume, returns a new one. Agentic skill chain (parse JD → match projects → write resume → ATS check) with SSE streaming.
+Samuel is my LLM-based resume writer. Give it a job description, your current resume, and your synced GitHub repos. It selects relevant, supported skills and project facts, then rewrites the Skills and Projects sections. The deterministic match score is an estimate, not a prediction of how a real Applicant Tracking System will rank your resume.
 
-> **This project is still in development and currently local-only.**
+You can set a target score. Rewrites stop when the target is met, progress stagnates, or the iteration cap is reached. Samuel selects the highest-scoring valid rewrite, keeping the first on ties. Attempt scores remain visible in chronological order.
 
 ## Prerequisites
 
@@ -20,7 +20,7 @@ Make sure Docker Desktop is running first.
 
 ```bash
 # 1. Clone and enter
-git clone https://github.com/<owner>/<repo> && cd samuel
+git clone https://github.com/intelligent-username/samuel  && cd samuel
 
 # 2. Configure environment variables
 cp .env.example .env            # Open .env and set GITHUB_CLIENT_ID
@@ -29,16 +29,18 @@ cp .env.example .env            # Open .env and set GITHUB_CLIENT_ID
 
 # 3. Start everything
 docker compose watch            # Hot-reload mode for development
+                                # Use `up` instead of `watch` for production mode
 
 # Or build the image first:
 # docker compose up --build
 ```
 
-| Service | URL |
-|---------|-----|
-| Frontend | http://localhost:3000 |
+|    Service  |           URL         |
+|-------------|-----------------------|
+| Frontend    | http://localhost:3000 |
 | Backend API | http://localhost:8000 |
-| Health check | http://localhost:8000/health |
+
+You can go to [http://localhost:8000/health](http://localhost:8000/health) real quick to check if the backend is running.
 
 ## Usage Flow
 
@@ -52,18 +54,24 @@ docker compose watch            # Hot-reload mode for development
 
 ## Development (without Docker)
 
+For this, you'll need one terminal for each of the following:
+
 ```bash
 # Backend
 cd backend
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
+```
 
+```bash
 # Frontend
 cd frontend
 pnpm install
 pnpm dev
+```
 
+```bash
 # Database
 docker compose up -d db
 ```
@@ -89,6 +97,6 @@ User → Next.js → FastAPI → Orchestrator
                      → SSE stream → User sees live progress
 ```
 
-PDF output uses PyMuPDF in-place rewrite as primary. WeasyPrint render is fallback only when no source PDF bytes exist.
+PDF layout preservation is best-effort. Samuel verifies the in-place rewrite against the full text. If that fails, it tries a verified full-text reflow, which may change the layout. If neither succeeds, the PDF is unavailable.
 
-The orchestrator runs three LLM skills plus a deterministic ATS check. Each skill is defined by a prompt template (.md file) and a runner (.py class). Results flow through the chain: JD text → structured requirements → ranked projects → rewritten resume → ATS report.
+The orchestrator parses the job description, ranks verified synced repos, and makes separate evidence-based calls for Skills and Projects when evidence exists. Skills must be supported by the resume or synced repos; project bullets use source facts, without invented metrics. The deterministic ATS check then scores the result.

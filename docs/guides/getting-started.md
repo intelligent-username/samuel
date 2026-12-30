@@ -32,7 +32,7 @@ Copy the example environment file and fill in the required values.
 cp .env.example .env
 ```
 
-Open `.env` and set these variables:
+The backend supports these variables:
 
 | Variable | Description |
 | :--- | :--- |
@@ -43,15 +43,16 @@ Open `.env` and set these variables:
 | `SESSION_SECRET` | Random string for session signing |
 | `ENCRYPTION_KEY` | Fernet key for encrypting stored tokens (generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`) |
 | `DATABASE_URL` | PostgreSQL connection string (`postgresql+asyncpg://samuel:samuel_dev_only@localhost:5432/samuel` by default) |
-| `ATS_PROVIDER` | ATS engine name (default `llm`) |
-| `ATS_MAX_ITERATIONS` | Max ATS retry loop count, 5-7 (default 6) |
+| `ATS_PROVIDER` | ATS engine name (default `llm`, a legacy name for the deterministic engine) |
+| `ATS_MAX_ITERATIONS` | Maximum attempts, including the first, 5-7 (default 6) |
 | `ATS_STAGNATION_WINDOW` | Score window used for early break (default 3) |
 | `ATS_MIN_GAIN` | Min relative gain to keep retrying (default 0.03) |
-| `ATS_THRESHOLD_DEFAULT` | Default ATS target score 0-100 (default 80) |
+| `ATS_THRESHOLD_DEFAULT` | Backend ATS target setting, 0-100 (default 80); does not set the dashboard value |
 | `SECURE_COOKIE` | Set `true` in production so cookies require HTTPS |
-| `DEBUG_DIR` | Directory for prompt and response debug logs |
-| `DEBUG_RETENTION_HOURS` | Hours to keep debug logs (default 24) |
+| `DEBUG_DIR` | Directory used for debug-file cleanup; prompts and responses are not logged there |
 | `LOG_LEVEL` | Log level (default `INFO`) |
+
+The supplied Docker Compose file forwards only explicitly listed variables. ATS settings, `SECURE_COOKIE`, and `DEBUG_DIR` need explicit forwarding to reach the backend container; placing them in `.env` alone does not forward them. Compose fixes its internal database URL rather than forwarding `DATABASE_URL` from `.env`.
 
 ## Step 4: Start the Application
 
@@ -74,9 +75,11 @@ Open `http://localhost:3000` in your browser. Click "Login with GitHub" and auth
 
 ## Step 7: Generate Your Rewritten Resume
 
-Click "Generate Resume". The frontend shows the progress of each step: JD parsing, LLM-ranked project matching, resume rewriting, and deterministic ATS checking. When the process completes, you can download the rewritten resume as a PDF and review the ATS score and warnings.
+Click "Generate Resume". The frontend shows JD parsing, project matching, resume writing, and deterministic ATS checking. Within the writing step, separate evidence-based calls handle Skills and Projects; calls are skipped when a section has no evidence. Skills come from the resume or verified synced repos; project bullets use source facts, not invented metrics.
 
-PDF output uses PyMuPDF in-place rewrite as primary. WeasyPrint render runs only when no source PDF bytes exist.
+The score estimates job-description match; it does not predict a real ATS decision. The dashboard starts at 80 and remembers your choice independently of `ATS_THRESHOLD_DEFAULT`. With a target set, retries stop at the threshold, stagnation, or the iteration cap, which includes the first attempt. The highest-scoring valid rewrite is selected, with the first kept on ties. Scores remain in chronological order.
+
+PDF layout preservation is best-effort. Samuel verifies an in-place rewrite against the full text, then tries a verified full-text reflow if needed. Reflow may change the layout. If neither succeeds, the PDF is unavailable.
 
 ## Development Without Docker
 
@@ -107,6 +110,6 @@ pnpm dev
 | OAuth callback returns 400 "State mismatch" | The `oauth_state` cookie expired or is missing | Click "Login with GitHub" again from the frontend |
 | Repository sync returns 502 | GitHub token is expired or revoked | Log out and log in again to refresh the token |
 | Generation fails with "API key not set" | No OpenRouter API key configured | Save a key via the dashboard or set `OPENROUTER_API_KEY` in `.env` |
-| PDF download returns 501 | No source PDF bytes and WeasyPrint fallback missing | Upload a source PDF first, or install WeasyPrint for fallback renders |
+| PDF download unavailable | Neither in-place rewriting nor full-text reflow produced a verified PDF | Review the text preview and check PDF rendering support |
 | Frontend shows CORS errors | Backend is not running or origin mismatch | Ensure the backend runs on port 8000 and the frontend on port 3000 |
 | Database connection error | PostgreSQL is not running or `DATABASE_URL` is wrong | Check Docker Compose logs and verify the connection string |
