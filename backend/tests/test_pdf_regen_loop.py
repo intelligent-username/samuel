@@ -1,189 +1,208 @@
-"""PDF regeneration per iteration tests."""
+"""Best-candidate and PDF consistency regressions."""
 
 import json
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.orchestrator import Orchestrator
+from app.schemas import JDRequirements
 from app.schemas.ats import ATSResult
 from app.services.ats_base import ATEvaluationError, ATSProvider
+from app.services.pdf_extractor import extract_sections, pdf_matches_text
+from app.services.pdf_renderer import _render_with_fitz
+from app.skills.project_matcher import RepositoryRankings
+from app.skills.resume_writer import ProjectsDraft, SkillsDraft
 
 
-def _gen():
-    gen = MagicMock()
-    gen.user_id = uuid.uuid4()
-    gen.resume_id = uuid.uuid4()
-    resume = MagicMock()
-    resume.extracted_text = "## Skills\nPython\n\n## Projects\nP"
-    resume.pdf_content = b"%PDF orig"
-    gen.resume = resume
-    gen.job_description_text = "python docker job description long enough text"
-    gen.ats_threshold = 80
-    gen.ats_max_iterations = 5
-    gen.ats_exit_reason = None
-    gen.ats_scores = None
-    gen.iterations = None
-    gen.status = "pending"
-    gen.ats_report = None
-    gen.rewritten_resume_text = None
-    gen.pdf_content = None
-    gen.completed_at = None
-    return gen
+class SequenceProvider(ATSProvider):
+    def __init__(self, scores):
+        self.scores = iter(scores)
+        self.seen = []
+
+    @property
+    def provider_name(self):
+        return "sequence"
+
+    async def evaluate(self, pdf_bytes, job_description, resume_text=None):
+        self.seen.append((pdf_bytes, resume_text))
+        score = next(self.scores)
+        if score is None:
+            raise ATEvaluationError()
+        attempt = len(self.seen)
+        return ATSResult(score=score, details={"attempt": attempt, "missing_keywords": [f"gap-{attempt}"]})
+
+
+def setup_loop(monkeypatch, scores):
+    generation = MagicMock()
+    generation.job_description_text = "Python developer"
+    generation.ats_exit_reason = None
+    original = "## Skills\nOriginal\n\n## Projects\nOriginal project"
+    sections = {"skills": "Original", "projects": "Original project"}
+    context = (generation, MagicMock(), original, sections, [], None)
+    monkeypatch.setattr(Orchestrator, "_load_context", AsyncMock(return_value=context))
+    monkeypatch.setattr("app.orchestrator.should_early_break", lambda *args, **kwargs: False)
+    writer = MagicMock()
+    counter = iter(range(2, 20))
+
+    async def rewrite(**kwargs):
+        return {"skills": f"Attempt {next(counter)}", "projects": "Original project"}
+
+    writer.run = AsyncMock(side_effect=rewrite)
+
+    async def steps(self, generation, repos, sections, out, *args, **kwargs):
+        out.update({
+            "jd_requirements": {},
+            "jd_req_dict": {},
+            "ranked_projects": [],
+            "writer": writer,
+            "new_skills": "Attempt 1",
+            "new_projects": "Original project",
+            "full_rewritten_text": "## Skills\nAttempt 1\n\n## Projects\nOriginal project",
+        })
+        yield {"event": "step-done", "data": json.dumps({"step": "resume_writer"})}
+
+    async def render(self, original_pdf, new_skills, new_projects, full_text, **kwargs):
+        return full_text.encode()
+
+    monkeypatch.setattr(Orchestrator, "_run_steps_1_3", steps)
+    monkeypatch.setattr(Orchestrator, "_render_pdf_bytes", render)
+    provider = SequenceProvider(scores)
+    provider.writer = writer
+    provider.original = original
+    db = MagicMock()
+    db.commit = AsyncMock()
+    return Orchestrator(uuid.uuid4(), MagicMock(), db, ats_provider=provider), generation, provider
 
 
 @pytest.mark.asyncio
-async def test_pdf_regen_each_iteration(monkeypatch):
-    from app.orchestrator import Orchestrator
-    from app.skills.jd_parser import JDParserSkill
-    from app.skills.project_matcher import ProjectMatcherSkill
-    from app.skills.resume_writer import ResumeWriterSkill
-
-    fake_gen = _gen()
-    monkeypatch.setattr(Orchestrator, "_get_generation", AsyncMock(return_value=fake_gen))
-    monkeypatch.setattr(Orchestrator, "_get_repos", AsyncMock(return_value=[]))
-
-    mock_jd = MagicMock()
-    mock_jd.keywords = ["python"]
-    mock_jd.model_dump.return_value = {"keywords": ["python"]}
-    monkeypatch.setattr(JDParserSkill, "run", AsyncMock(return_value=mock_jd))
-    monkeypatch.setattr(ProjectMatcherSkill, "run", AsyncMock(return_value=[]))
-    monkeypatch.setattr(ResumeWriterSkill, "run", AsyncMock(return_value={"skills": "s", "projects": "p"}))
-    monkeypatch.setattr("app.orchestrator.extract_sections", lambda t: {"skills": "s", "projects": "p"})
-    monkeypatch.setattr("app.orchestrator.replace_sections_in_text", lambda t, s, p: t)
-
-    rendered = []
-
-    def fake_rewrite(orig, md):
-        rendered.append(md)
-        return b"%PDF-" + str(len(rendered)).encode()
-
-    monkeypatch.setattr("app.orchestrator.rewrite_pdf_layout", fake_rewrite)
-    monkeypatch.setattr("app.orchestrator.should_early_break", lambda *a, **kw: False)
-
-    scores = [60, 70, 85]
-    seen_pdfs = []
-
-    class Provider(ATSProvider):
-        @property
-        def provider_name(self) -> str:
-            return "pdfcheck"
-
-        async def evaluate(self, pdf_bytes, jd, resume_text=None):  # type: ignore[override]
-            assert pdf_bytes.startswith(b"%PDF")
-            seen_pdfs.append(pdf_bytes)
-            return ATSResult(score=scores.pop(0), details={})
-
-    db = MagicMock()
-    db.commit = AsyncMock()
-    db.execute = AsyncMock()
-    orch = Orchestrator(uuid.uuid4(), MagicMock(), db, ats_provider=Provider())
-    orch.db = db
-    events = [e async for e in orch.run_with_ats_loop(ats_threshold=80, ats_max_iterations=5)]
-    assert len(rendered) == 3  # initial + 2 retries => 3 renders
-    assert len(seen_pdfs) == 3
-    assert fake_gen.pdf_content == seen_pdfs[-1]
-    assert fake_gen.pdf_content.startswith(b"%PDF")
+async def test_best_attempt_keeps_first_tie_and_full_history(monkeypatch):
+    scores = [62, 79, 71, 79, 65]
+    orch, generation, provider = setup_loop(monkeypatch, scores)
+    events = [event async for event in orch.run_with_ats_loop(90, 5)]
+    evaluations = [json.loads(e["data"]) for e in events if e["event"] == "ats_evaluation"]
+    done = json.loads(next(e["data"] for e in events if e["event"] == "done"))
+    assert [item["score"] for item in evaluations] == scores
+    assert [item["will_retry"] for item in evaluations] == [True, True, True, True, False]
+    assert generation.ats_scores == done["ats_scores"] == scores
+    assert generation.iterations == done["iterations"] == [
+        {"iteration": i, "score": score} for i, score in enumerate(scores, 1)
+    ]
+    assert done["ats_score"] == generation.ats_report["score"] == 79
+    assert generation.ats_report["details"]["attempt"] == 2
+    assert generation.rewritten_resume_text == done["rewritten_resume"] == provider.seen[1][1]
+    assert generation.pdf_content == provider.seen[1][0]
+    assert generation.pdf_content == generation.rewritten_resume_text.encode()
+    assert len({text for _, text in provider.seen}) == 5
+    retry_calls = [call.kwargs for call in provider.writer.run.await_args_list]
+    assert [call["skills_section"] for call in retry_calls] == [
+        "Attempt 1", "Attempt 2", "Attempt 2", "Attempt 2",
+    ]
+    assert all(call["source_text"] == provider.original for call in retry_calls)
+    assert all("gap-2" in call["ats_feedback"] for call in retry_calls[1:])
 
 
 @pytest.mark.asyncio
-async def test_atevaluation_error_graceful(monkeypatch):
-    from app.orchestrator import Orchestrator
-    from app.skills.jd_parser import JDParserSkill
-    from app.skills.project_matcher import ProjectMatcherSkill
-    from app.skills.resume_writer import ResumeWriterSkill
-
-    fake_gen = _gen()
-    fake_gen.ats_max_iterations = 5
-    monkeypatch.setattr(Orchestrator, "_get_generation", AsyncMock(return_value=fake_gen))
-    monkeypatch.setattr(Orchestrator, "_get_repos", AsyncMock(return_value=[]))
-    mock_jd = MagicMock()
-    mock_jd.keywords = ["python"]
-    mock_jd.model_dump.return_value = {"keywords": ["python"]}
-    monkeypatch.setattr(JDParserSkill, "run", AsyncMock(return_value=mock_jd))
-    monkeypatch.setattr(ProjectMatcherSkill, "run", AsyncMock(return_value=[]))
-    monkeypatch.setattr(ResumeWriterSkill, "run", AsyncMock(return_value={"skills": "s", "projects": "p"}))
-    monkeypatch.setattr("app.orchestrator.extract_sections", lambda t: {"skills": "s", "projects": "p"})
-    monkeypatch.setattr("app.orchestrator.replace_sections_in_text", lambda t, s, p: t)
-    monkeypatch.setattr("app.orchestrator.rewrite_pdf_layout", lambda o, m: b"%PDF")
-    monkeypatch.setattr("app.orchestrator.should_early_break", lambda *a, **kw: False)
-
-    call_count = 0
-
-    class Flaky(ATSProvider):
-        @property
-        def provider_name(self) -> str:
-            return "flaky"
-
-        async def evaluate(self, pdf_bytes, jd, resume_text=None):  # type: ignore[override]
-            nonlocal call_count
-            call_count += 1
-            if call_count == 2:
-                raise ATEvaluationError("boom")
-            return ATSResult(score=60 if call_count < 3 else 85, details={})
-
-    db = MagicMock()
-    db.commit = AsyncMock()
-    db.execute = AsyncMock()
-    orch = Orchestrator(uuid.uuid4(), MagicMock(), db, ats_provider=Flaky())
-    orch.db = db
-    events = [e async for e in orch.run_with_ats_loop(ats_threshold=80, ats_max_iterations=5)]
-    # second evaluation should be score 0 due to ATEvaluationError handling
-    evals = [e for e in events if e["event"] == "ats_evaluation"]
-    assert len(evals) == 3
-    second = json.loads(evals[1]["data"])
-    assert second["score"] == 0
-    # loop continued, final done still emitted
-    done = [e for e in events if e["event"] == "done"][0]
-    assert "exit_reason" in json.loads(done["data"])
+async def test_failed_evaluation_cannot_win_zero_score_tie(monkeypatch):
+    orch, generation, provider = setup_loop(monkeypatch, [None, 0, 0, 0, 0])
+    events = [event async for event in orch.run_with_ats_loop(90, 5)]
+    evaluations = [json.loads(e["data"]) for e in events if e["event"] == "ats_evaluation"]
+    assert [item["score"] for item in evaluations] == [0] * 5
+    assert generation.ats_report["details"]["attempt"] == 2
+    assert generation.rewritten_resume_text == provider.seen[1][1]
+    assert generation.pdf_content == provider.seen[1][0]
 
 
 @pytest.mark.asyncio
-async def test_weasyprint_fallback(monkeypatch):
-    from app.orchestrator import Orchestrator
-    from app.skills.jd_parser import JDParserSkill
-    from app.skills.project_matcher import ProjectMatcherSkill
-    from app.skills.resume_writer import ResumeWriterSkill
+async def test_all_evaluations_failed_do_not_complete(monkeypatch):
+    orch, generation, provider = setup_loop(monkeypatch, [None] * 5)
+    events = []
+    with pytest.raises(RuntimeError):
+        async for event in orch.run_with_ats_loop(90, 5):
+            events.append(event)
+    assert len(provider.seen) == 5
+    assert generation.status != "completed"
+    assert not any(event["event"] == "done" for event in events)
 
-    fake_gen = _gen()
-    fake_gen.resume.pdf_content = None  # force weasy path
-    # need fallback asset not to interfere: patch render to raise ImportError first then succeed via resume_text path
-    monkeypatch.setattr(Orchestrator, "_get_generation", AsyncMock(return_value=fake_gen))
-    monkeypatch.setattr(Orchestrator, "_get_repos", AsyncMock(return_value=[]))
-    mock_jd = MagicMock()
-    mock_jd.keywords = ["python"]
-    mock_jd.model_dump.return_value = {"keywords": ["python"]}
-    monkeypatch.setattr(JDParserSkill, "run", AsyncMock(return_value=mock_jd))
-    monkeypatch.setattr(ProjectMatcherSkill, "run", AsyncMock(return_value=[]))
-    monkeypatch.setattr(ResumeWriterSkill, "run", AsyncMock(return_value={"skills": "s", "projects": "p"}))
-    monkeypatch.setattr("app.orchestrator.extract_sections", lambda t: {"skills": "s", "projects": "p"})
-    monkeypatch.setattr("app.orchestrator.replace_sections_in_text", lambda t, s, p: t)
-    # simulate missing weasyprint on first call then success via fallback orig pdf
-    import app.services.pdf_renderer as pr
 
-    original_render = pr.render_resume_to_pdf
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fallback_valid", [True, False])
+async def test_real_render_rejects_bad_in_place_pdf(monkeypatch, fallback_valid):
+    selected = "## Skills\nPython\n\n## Projects\nSelected project"
+    unrelated = "## Skills\nRuby\n\n## Projects\nOther project"
+    bad_pdf = _render_with_fitz(unrelated)
+    monkeypatch.setattr("app.orchestrator.rewrite_pdf_layout", lambda *args: bad_pdf)
+    renderer = MagicMock(side_effect=_render_with_fitz if fallback_valid else lambda text: bad_pdf)
+    monkeypatch.setattr("app.services.pdf_renderer.render_resume_to_pdf", renderer)
+    orch = Orchestrator(uuid.uuid4(), MagicMock(), MagicMock(), ats_provider=SequenceProvider([]))
+    result = await orch._render_pdf_bytes(bad_pdf, "Python", "Selected project", selected)
+    renderer.assert_called_once_with(selected)
+    if fallback_valid:
+        assert result is not None and pdf_matches_text(result, selected)
+    else:
+        assert result is None
 
-    def fake_render(text):
-        raise RuntimeError("weasyprint not installed")
 
-    monkeypatch.setattr("app.services.pdf_renderer.render_resume_to_pdf", fake_render)
-    monkeypatch.setattr("app.orchestrator.should_early_break", lambda *a, **kw: False)
+class SyntheticLLM:
+    def __init__(self):
+        self.calls = []
 
-    class Simple(ATSProvider):
-        @property
-        def provider_name(self) -> str:
-            return "simple"
+    async def complete(self, prompt, response_model):
+        self.calls.append((response_model, prompt))
+        if response_model is JDRequirements:
+            return response_model(
+                hard_requirements=["python", "sql"], preferred_skills=["pandas"],
+                seniority_level="mid", red_flags=[], keywords=["python", "sql", "pandas"],
+            )
+        if response_model is RepositoryRankings:
+            return response_model(rankings=[{"repo_name": "archive", "relevance_score": 0.9}])
+        evidence = json.loads(prompt.strip().splitlines()[-1])["evidence"]
+        if response_model is SkillsDraft:
+            ids = [item["id"] for item in evidence if item["term"].lower() in {"python", "sql"}]
+            return response_model(skill_ids=ids)
+        assert response_model is ProjectsDraft
+        project = next(item for item in evidence if item["title"] == "Audit")
+        fact = project["facts"][0]
+        return response_model(projects=[{
+            "project_id": project["id"],
+            "bullets": [{"fact_id": fact["id"], "text": fact["text"]}],
+        }])
 
-        async def evaluate(self, pdf_bytes, jd, resume_text=None):  # type: ignore[override]
-            # when weasy fails, pdf_bytes may be None -> adapter should handle via resume_text
-            # orchestrator passes b"" then evaluate returns score via fallback
-            return ATSResult(score=90, details={})
 
-    db = MagicMock()
-    db.commit = AsyncMock()
-    db.execute = AsyncMock()
-    orch = Orchestrator(uuid.uuid4(), MagicMock(), db, ats_provider=Simple())
-    orch.db = db
-    events = [e async for e in orch.run_with_ats_loop(ats_threshold=80, ats_max_iterations=5)]
-    done = [e for e in events if e["event"] == "done"][0]
-    assert json.loads(done["data"])["exit_reason"] == "threshold_met"
+@pytest.mark.asyncio
+async def test_single_pass_with_real_skills_and_deterministic_ats(monkeypatch):
+    original = (
+        "Skills\nPython\n\nProjects\nAudit\n- Used Postgres to store audit logs."
+        "\n\nExperience\nEngineer"
+    )
+    generation = SimpleNamespace(
+        resume=SimpleNamespace(extracted_text=original, pdf_content=None),
+        job_description_text="Python SQL and pandas developer",
+        status="pending",
+    )
+    common = {"description": "", "stars": 0, "topics": [], "readme_text": ""}
+    public = SimpleNamespace(name="archive", languages={"SQL": 1}, is_private=False, **common)
+    private = SimpleNamespace(name="private-sentinel", languages={}, is_private=True, **common)
+    context = (generation, SimpleNamespace(), original, extract_sections(original), [public, private], None)
+    monkeypatch.setattr(Orchestrator, "_load_context", AsyncMock(return_value=context))
+    monkeypatch.setattr("app.services.pdf_renderer.render_resume_to_pdf", _render_with_fitz)
+    llm = SyntheticLLM()
+    db = SimpleNamespace(commit=AsyncMock())
+    orch = Orchestrator(uuid.uuid4(), llm, db)
+    orch.ats_provider = None
+    events = [event async for event in orch.run()]
+    models = [model for model, _ in llm.calls]
+    assert models == [JDRequirements, RepositoryRankings, SkillsDraft, ProjectsDraft]
+    assert all("private-sentinel" not in prompt for _, prompt in llm.calls)
+    output = next(event["data"] for event in events if event["event"] == "output")
+    done = json.loads(next(event["data"] for event in events if event["event"] == "done"))
+    assert "SQL" in extract_sections(output)["skills"]
+    assert "pandas" not in output.lower()
+    assert "Stored audit logs using PostgreSQL." in output
+    assert output.endswith("\n\nExperience\nEngineer")
+    assert output == generation.rewritten_resume_text == done["rewritten_resume"]
+    assert done["ats_score"] == generation.ats_report["score"] == generation.ats_scores[0]
+    assert generation.pdf_content is not None
+    assert pdf_matches_text(generation.pdf_content, output)
