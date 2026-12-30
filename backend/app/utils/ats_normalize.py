@@ -16,7 +16,6 @@ ALIAS_MAP: dict[str, str] = {
     "reactjs": "react",
     "react.js": "react",
     "nextjs": "next.js",
-    "next": "next.js",
     "node": "node.js",
     "nodejs": "node.js",
     "tf": "terraform",
@@ -25,12 +24,15 @@ ALIAS_MAP: dict[str, str] = {
     "amazon web services": "aws",
     "azure cloud": "azure",
     "ml": "machine learning",
-    "ai": "machine learning",
-    "ci": "ci/cd",
-    "cd": "ci/cd",
     "cicd": "ci/cd",
     "gh actions": "github actions",
     "github action": "github actions",
+    "nlp": "natural language processing",
+    "llm": "large language models",
+    "llms": "large language models",
+    "large language model": "large language models",
+    "rag": "retrieval-augmented generation",
+    "rest api": "rest apis",
 }
 
 STOPWORDS: set[str] = {
@@ -57,13 +59,37 @@ STOPWORDS: set[str] = {
 
 _SINGLE_OK: set[str] = {"r", "c"}
 
-_PHRASES: list[str] = sorted(
-    [k for k in ALIAS_MAP if " " in k] + [v for v in ALIAS_MAP.values() if " " in v] + ["data engineering"],
-    key=len,
-    reverse=True,
+_CHUNK_SPLIT_RE = re.compile(r"\s+(?:and|or)\s+|[&|;,/\n]+")
+
+_TECH_TERMS = {
+    "python", "java", "javascript", "typescript", "c", "c++", "c#", "r", "go", "rust", "ruby",
+    "bash", "powershell", "sql", "nosql", "html", "css", "scala", "kotlin", "swift", "php",
+    "react", "react native", "angular", "vue", "django", "flask", "fastapi", "spring boot",
+    "spring framework", ".net", "node.js", "next.js",
+    "docker", "kubernetes", "terraform", "ansible", "linux", "git", "github", "gitlab",
+    "github actions", "ci/cd", "devops", "mlops", "aws", "azure", "gcp", "postgresql", "mysql",
+    "mongodb", "redis", "spark", "hadoop", "kafka", "pytorch", "pandas", "tensorflow", "graphql",
+    "rest apis", "etl", "data lake", "data engineering",
+    "data analysis", "data processing", "data visualization", "data structures", "algorithms",
+    "operating systems", "computer architecture", "distributed systems", "microservices",
+    "cloud computing", "cloud infrastructure", "cloud native", "design patterns", "object-oriented design",
+    "object oriented programming", "web development", "machine learning", "deep learning",
+    "natural language processing", "computer vision", "robotics", "gpu", "compilers", "sdlc",
+    "large language models", "generative ai", "ai agents", "rag", "retrieval-augmented generation",
+    "prompting", "telemetry", "version control", "excel", "powerpoint", "visio", "testing",
+}
+_RAW_TERMS = _TECH_TERMS | (set(ALIAS_MAP) - {"pg", "py", "tf", "ts", "js", "k8"})
+_RAW_PATTERN = re.compile(
+    r"(?<![a-z0-9+#.])(?:"
+    + "|".join(re.escape(term) for term in sorted(_RAW_TERMS, key=len, reverse=True))
+    + r")(?![a-z0-9+#])",
+    re.I,
 )
 
-_CHUNK_SPLIT_RE = re.compile(r"\s+and\s+|\s+or\s+|/|[&|;,]+")
+
+def explicit_skill_mentions(text: str) -> list[str]:
+    """Return literal recognized terms without normalization or fallback."""
+    return [match.group() for match in _RAW_PATTERN.finditer(text)]
 
 
 def resolve_alias(token: str) -> str:
@@ -80,7 +106,9 @@ def stem_token(token: str) -> str:
         return " ".join(stem_token(p) for p in t.split())
     if re.search(r"[^a-z0-9-]", t):
         return t
-    if t in ALIAS_MAP.values():
+    if t in ALIAS_MAP.values() or t in {
+        "devops", "mlops", "pandas", "redis", "analytics", "physics", "robotics", "kubernetes",
+    }:
         return t
     if t.endswith("ies") and len(t) > 4:
         return t[:-3] + "y"
@@ -98,10 +126,7 @@ def normalize_skill(s: str) -> str:
     t = re.sub(r"\s+", " ", t).strip().rstrip(".").strip()
     if not t:
         return ""
-    t = resolve_alias(t)
-    if " " not in t:
-        t = resolve_alias(stem_token(t))
-    return t
+    return resolve_alias(t)
 
 
 def _is_numeric_noise(token: str) -> bool:
@@ -114,17 +139,6 @@ def _is_numeric_noise(token: str) -> bool:
     if re.fullmatch(r"\d+(st|nd|rd|th)", t):
         return True
     return re.search(r"[a-z]", t) is None
-
-
-def _collect_phrases(cleaned: str, out: list[str], seen: set[str]) -> str:
-    for phrase in _PHRASES:
-        if phrase in cleaned:
-            norm = normalize_skill(phrase)
-            if norm and norm not in seen:
-                seen.add(norm)
-                out.append(norm)
-            cleaned = cleaned.replace(phrase, " ")
-    return re.sub(r"\s+", " ", cleaned).strip()
 
 
 def _add_token(part: str, out: list[str], seen: set[str]) -> None:
@@ -145,7 +159,7 @@ def _add_token(part: str, out: list[str], seen: set[str]) -> None:
 
 
 def _emit_chunk(chunk: str, out: list[str], seen: set[str]) -> None:
-    words = [w.strip(".-").strip() for w in chunk.split(" ")]
+    words = [w.rstrip(".-").strip() for w in chunk.split(" ")]
     words = [w for w in words if w and not _is_numeric_noise(w)]
     words = [w for w in words if len(w) >= 2 or w in ALIAS_MAP or w in _SINGLE_OK]
     while words and words[0] in STOPWORDS:
@@ -177,15 +191,42 @@ def normalize_list(items: list[str] | None) -> list[str]:
     for raw in items:
         if not raw or not str(raw).strip():
             continue
-        cleaned = re.sub(r"[^a-z0-9+#./\s-]", " ", str(raw).strip().lower())
-        cleaned = re.sub(r"\s+", " ", cleaned).strip()
-        if not cleaned:
-            continue
-        cleaned = re.sub(r"\bci/cd\b", "cicd", cleaned)
-        cleaned = _collect_phrases(cleaned, out, seen)
-        if not cleaned:
-            continue
+        cleaned = re.sub(r"\bci/cd\b", "cicd", str(raw).strip().lower())
         for chunk in _CHUNK_SPLIT_RE.split(cleaned):
             if chunk.strip():
-                _emit_chunk(chunk, out, seen)
+                _normalize_chunk(chunk, out, seen)
     return out
+
+
+def _normalize_chunk(chunk: str, out: list[str], seen: set[str]) -> None:
+    chunk = re.sub(r"[^a-z0-9+#./\s-]", " ", chunk)
+    words = [word for word in chunk.split() if word not in STOPWORDS and not _is_numeric_noise(word)]
+    if not words:
+        return
+    text = " ".join(words).strip().rstrip(".")
+    matches = list(_RAW_PATTERN.finditer(text))
+    remainder = _RAW_PATTERN.sub(" ", text).split()
+    if matches and (len(matches) > 1 or not remainder or len(words) > 3):
+        for match in matches:
+            _add_token(match.group(), out, seen)
+    else:
+        _emit_chunk(text, out, seen)
+
+
+def extract_raw_targets(text: str) -> list[str]:
+    """Extract bounded technology terms and explicit short requirement-list entries."""
+    text = re.sub(r"https?://\S+|www\.\S+", " ", text, flags=re.I)
+    matches = [
+        match.group() for match in _RAW_PATTERN.finditer(text)
+        if match.group().lower() not in {"c", "r", "go"} or match.group() != match.group().lower()
+        or len(text.split()) <= 6
+    ]
+    if matches:
+        return normalize_list(matches)
+    candidates = []
+    for line in text.splitlines():
+        if re.match(r"^\s*[-*•]\s+", line) or re.match(r"^\s*(?:skills|requirements)\s*:", line, re.I):
+            value = re.sub(r"^\s*(?:[-*•]\s+|(?:skills|requirements)\s*:\s*)", "", line, flags=re.I)
+            if len(value.split()) <= 6:
+                candidates.append(value)
+    return normalize_list(candidates)

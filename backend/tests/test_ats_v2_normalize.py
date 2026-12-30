@@ -74,6 +74,45 @@ def test_normalize_list_atomic():
     assert result == ["python", "kubernetes"]
 
 
+def test_normalize_list_preserves_separators_and_technical_tokens():
+    result = normalize_list(["Python, C++; C# | R", "CI/CD", "machine learning", "2026"])
+    assert set(result) == {"python", "c++", "c#", "r", "ci/cd", "machine learning"}
+
+
+@pytest.mark.parametrize(
+    ("target", "resume"),
+    [
+        ("java", "Developed services using JavaScript."),
+        ("sql", "Built reports with NoSQL databases."),
+        ("c", "Developed applications in C++."),
+        ("r", "Wrote Python scripts."),
+        ("machine learning", "Learning about machine maintenance."),
+        ("data engineering", "Engineering reliable data pipelines."),
+    ],
+)
+def test_unrelated_tokens_and_reordered_phrases_do_not_match(target, resume):
+    result = KeywordMatchCriterion().evaluate(resume, ATSContext(keywords=[target]))
+    assert result.details["credits"][target] == 0
+
+
+@pytest.mark.parametrize("target", ["C", "R", "C++", "C#", "CI/CD"])
+def test_technical_tokens_match_as_complete_skills(target):
+    result = KeywordMatchCriterion().evaluate(
+        f"Skills\n{target}\nProjects\nApplied it in a project.",
+        ATSContext(keywords=[target]),
+    )
+    assert result.details["credits"][target] == 1
+
+
+def test_ordered_phrase_matches_without_matching_reversed_phrase():
+    criterion = KeywordMatchCriterion()
+    context = ATSContext(keywords=["data engineering"])
+    exact = criterion.evaluate("Built data engineering pipelines.", context)
+    reversed_words = criterion.evaluate("Engineering data pipelines.", context)
+    assert exact.details["credits"]["data engineering"] == 1
+    assert reversed_words.details["credits"]["data engineering"] == 0
+
+
 class _StringLLM:
     async def complete(self, prompt, response_model=None):
         return "5+ years Python, familiarity with Kubernetes, k8s"

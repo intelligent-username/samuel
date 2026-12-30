@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from app.constants import PROJECTS_HEADERS, SKILLS_HEADERS
-from app.utils.ats_normalize import normalize_skill, stem_token
+from app.utils.ats_normalize import ALIAS_MAP, extract_raw_targets, normalize_skill, stem_token
+from app.utils.pdf_layout import normalize_header
 
 _DEFAULT_WEIGHTS: dict[str, float] = {
     "keyword_coverage": 0.7,
@@ -15,7 +16,6 @@ _DEFAULT_WEIGHTS: dict[str, float] = {
     "format_hygiene": 0.1,
 }
 _WEIGHTS_PATH = Path(__file__).resolve().parents[1] / "config" / "ats_weights.json"
-_FUZZY_CUTOFF = 0.8
 _PASS_THRESHOLD = 70.0
 
 
@@ -37,43 +37,32 @@ def _load_weights() -> dict[str, float]:
     return weights
 
 
-def _headers_pattern(headers: set[str]) -> str:
-    ordered = sorted(headers, key=len, reverse=True)
-    return "(" + "|".join(re.escape(h) for h in ordered) + ")"
-
-
 def _exact_match(text_lower: str, kw_clean: str) -> bool:
-    escaped = re.escape(kw_clean.lower())
-    if re.search(r"[+#.]", kw_clean):
-        pattern = rf"(?:^|[\s,;|/()]){escaped}(?:$|[\s,;|/()])"
-    else:
-        pattern = rf"\b{escaped}\b"
+    escaped = r"\s+".join(re.escape(part) for part in kw_clean.lower().split())
+    pattern = rf"(?<![a-z0-9+#.]){escaped}(?![a-z0-9+#])"
     return re.search(pattern, text_lower) is not None
 
 
-def _tokenize_resume(resume_text: str) -> tuple[set[str], str]:
-    raw_tokens = re.findall(r"[a-z0-9+#./-]{2,}", resume_text.lower())
+def _tokenize_resume(resume_text: str) -> set[str]:
+    raw_tokens = re.findall(r"\.?[a-z0-9]+(?:[+#]+|(?:[./-][a-z0-9]+)*)", resume_text.lower())
     normed: set[str] = set()
     for tok in raw_tokens:
         norm = normalize_skill(tok)
         if norm:
             normed.add(norm)
-    norm_text = " ".join(sorted(normed))
-    return normed, norm_text
+    return normed
 
 
 def _fuzzy_credit(target_norm: str, tokens: set[str]) -> float:
-    best = 0.0
-    for tok in sorted(tokens):
-        ratio = difflib.SequenceMatcher(None, target_norm, tok).ratio()
-        if ratio > best:
-            best = ratio
-    if best >= 0.92:
-        return 0.8
-    if best >= 0.85:
-        return 0.7
-    if best >= _FUZZY_CUTOFF:
-        return 0.6
+    if len(target_norm) < 5 or not target_norm.isalpha():
+        return 0.0
+    for tok in tokens:
+        if not tok.isalpha() or tok[0] != target_norm[0] or abs(len(tok) - len(target_norm)) > 1:
+            continue
+        matcher = difflib.SequenceMatcher(None, target_norm, tok)
+        edits = sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal")
+        if edits == 1:
+            return 0.7
     return 0.0
 
 
@@ -82,18 +71,17 @@ def _credit_for_target(
     target_norm: str,
     text_lower: str,
     tokens: set[str],
-    norm_text: str,
 ) -> float:
     if _exact_match(text_lower, kw_clean):
         return 1.0
     if not target_norm:
         return 0.0
-    if target_norm in tokens or target_norm in norm_text:
-        return 0.9
-    stemmed = stem_token(target_norm)
-    for tok in tokens:
-        if stem_token(tok) == stemmed:
+    equivalents = {target_norm} | {alias for alias, value in ALIAS_MAP.items() if value == target_norm}
+    for equivalent in equivalents:
+        if _exact_match(text_lower, equivalent):
             return 0.9
+    if " " not in target_norm and any(stem_token(tok) == stem_token(target_norm) for tok in tokens):
+        return 0.9
     return _fuzzy_credit(target_norm, tokens)
 
 
@@ -133,11 +121,13 @@ class CriterionResult:
 
 
 def _targets_from_context(context: ATSContext) -> list[str]:
-    targets = list(dict.fromkeys(context.keywords or []))
-    if not targets and context.hard_requirements:
-        combined = list(context.hard_requirements) + list(context.preferred_skills or [])
-        targets = list(dict.fromkeys(combined))
-    return [t for t in (k.strip() for k in targets) if t]
+    targets: dict[str, str] = {}
+    for value in context.keywords + context.hard_requirements + context.preferred_skills:
+        label = value.strip()
+        identity = normalize_skill(label)
+        if identity and identity not in targets:
+            targets[identity] = label
+    return list(targets.values()) if targets else extract_raw_targets(context.job_description_text)
 
 
 class ATSCriterion(ABC):
@@ -163,8 +153,9 @@ class KeywordMatchCriterion(ATSCriterion):
         if not targets:
             return CriterionResult(
                 criterion_name=self.name,
-                score=100.0,
-                passed=True,
+                score=0.0,
+                passed=False,
+                warnings=["No job requirements available for keyword coverage."],
                 details={"matched": [], "missing": [], "total_keywords": 0},
             )
         return self._score_targets(resume_text, context, targets)
@@ -173,12 +164,12 @@ class KeywordMatchCriterion(ATSCriterion):
         self, resume_text: str, context: ATSContext, targets: list[str]
     ) -> CriterionResult:
         text_lower = resume_text.lower()
-        tokens, norm_text = _tokenize_resume(resume_text)
+        tokens = _tokenize_resume(resume_text)
         credits: dict[str, float] = {}
         matched: list[str] = []
         missing: list[str] = []
         for kw in targets:
-            credit = _credit_for_target(kw, normalize_skill(kw), text_lower, tokens, norm_text)
+            credit = _credit_for_target(kw, normalize_skill(kw), text_lower, tokens)
             credits[kw] = credit
             (matched if credit > 0.0 else missing).append(kw)
         return self._build_result(context, targets, matched, missing, credits)
@@ -194,10 +185,10 @@ class KeywordMatchCriterion(ATSCriterion):
         total = len(targets)
         avg = sum(credits.values()) / total if total else 1.0
         score = round(avg * 100.0, 1)
-        hard_lower = {h.strip().lower() for h in context.hard_requirements if h.strip()}
-        issues = [f"Missing core required skill: '{m}'" for m in missing if m.lower() in hard_lower]
+        hard_lower = {normalize_skill(h) for h in context.hard_requirements if h.strip()}
+        issues = [f"Missing core required skill: '{m}'" for m in missing if normalize_skill(m) in hard_lower]
         warnings = [
-            f"Missing recommended keyword: '{m}'" for m in missing if m.lower() not in hard_lower
+            f"Missing recommended keyword: '{m}'" for m in missing if normalize_skill(m) not in hard_lower
         ]
         return CriterionResult(
             criterion_name=self.name,
@@ -222,15 +213,17 @@ class SectionPresenceCriterion(ATSCriterion):
     name: str = "section_presence"
     weight: float = 0.2
 
-    _patterns: dict[str, str] = {
-        "skills": _headers_pattern(SKILLS_HEADERS),
-        "projects": _headers_pattern(PROJECTS_HEADERS),
-        "experience": r"(experience|work\s+experience|professional\s+experience|employment(?:\s+history)?|work\s+history)",
-        "education": r"(education|academic|degree|university|college|school)",
+    _patterns: dict[str, set[str]] = {
+        "skills": SKILLS_HEADERS,
+        "projects": PROJECTS_HEADERS,
+        "experience": {"experience", "work experience", "professional experience", "employment",
+                       "employment history", "work history", "additional experience"},
+        "education": {"education", "academic", "academic background"},
     }
 
     def evaluate(self, resume_text: str, context: ATSContext) -> CriterionResult:
-        present = [s for s, pat in self._patterns.items() if re.search(pat, resume_text, re.I)]
+        headings = {normalize_header(line) for line in resume_text.splitlines()}
+        present = [section for section, headers in self._patterns.items() if headings & headers]
         missing = [s for s in self._patterns if s not in present]
         score = round(len(present) / len(self._patterns) * 100.0, 1)
         issues = [f"Missing resume section: {s}" for s in missing if s in ("skills", "projects")]

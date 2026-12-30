@@ -93,3 +93,63 @@ def test_build_ats_context_atomic_no_stopwords():
     for stop in STOPWORDS:
         assert stop not in [k.lower() for k in ctx.keywords]
     assert ATOMIC_JD["keywords"] == ctx.keywords[:2]
+
+
+def test_empty_targets_have_no_keyword_coverage_and_warn():
+    report = ATS().evaluate(_resume(), ATSContext())
+    coverage = report["breakdown"]["keyword_coverage"]
+    assert coverage["score"] == 0
+    assert coverage["warnings"]
+    assert not coverage["passed"]
+
+
+def test_preferred_only_targets_are_scored():
+    context = ATSContext(preferred_skills=["kubernetes"])
+    matched = ATS().evaluate(_resume(), context)
+    missing = ATS().evaluate(_resume().replace("Kubernetes", "Terraform"), context)
+    assert matched["score"] > missing["score"]
+    assert "kubernetes" in [item.lower() for item in missing["missing_keywords"]]
+
+
+def test_mixed_target_lists_merge_and_deduplicate_aliases():
+    context = ATSContext(
+        keywords=["python", "k8s"],
+        hard_requirements=["Python", "PostgreSQL"],
+        preferred_skills=["kubernetes", "docker"],
+    )
+    report = ATS().evaluate(_resume(), context)
+    coverage = report["breakdown"]["keyword_coverage"]
+    assert coverage["details"]["total_count"] == 4
+    assert any("postgresql" in issue.lower() for issue in coverage["issues"])
+    assert any("postgresql" in item.lower() for item in report["missing_keywords"])
+
+
+@pytest.mark.asyncio
+async def test_raw_and_equivalent_structured_targets_have_equal_results():
+    resume = _resume()
+    raw = "Python, Kubernetes, Docker"
+    adapted = await ATSLLMAdapter().evaluate(b"", raw, resume)
+    direct = ATS().evaluate(
+        resume,
+        ATSContext(hard_requirements=["python", "kubernetes", "docker"]),
+    )
+    assert adapted.score == direct["score"]
+    assert (adapted.details or {})["missing_keywords"] == direct["missing_keywords"]
+    assert (adapted.details or {})["breakdown"]["keyword_coverage"]["score"] == (
+        direct["breakdown"]["keyword_coverage"]["score"]
+    )
+
+
+def test_relevant_edits_improve_score_without_repetition_or_unrelated_credit():
+    context = ATSContext(hard_requirements=["python", "kubernetes", "postgresql"])
+    base = _resume().replace("Kubernetes", "Terraform")
+    added = base.replace("Python, Terraform, Docker", "Python, Kubernetes, Docker")
+    removed = base.replace("Python", "Ruby")
+    repeated = base.replace("Python, Terraform, Docker", "Python, Python, Docker")
+    unrelated = base.replace("Terraform", "Ansible")
+    engine = ATS()
+    baseline_score = engine.evaluate(base, context)["score"]
+    assert engine.evaluate(added, context)["score"] > baseline_score
+    assert engine.evaluate(removed, context)["score"] < baseline_score
+    assert engine.evaluate(repeated, context)["score"] == baseline_score
+    assert engine.evaluate(unrelated, context)["score"] == baseline_score

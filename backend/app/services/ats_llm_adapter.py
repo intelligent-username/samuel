@@ -6,12 +6,10 @@ import json
 from app.ats import ATS, ATSContext
 from app.schemas.ats import ATSResult
 from app.services.ats_base import ATEvaluationError, ATSProvider
-from app.utils.ats_normalize import normalize_list
 
 
 def _build_context(job_description: str | None) -> ATSContext:
-    keywords = normalize_list([job_description] if job_description else [])
-    return ATSContext(keywords=keywords, job_description_text=job_description or "")
+    return ATSContext(job_description_text=job_description or "")
 
 
 async def _resolve_text(pdf_bytes: bytes, resume_text: str | None) -> str:
