@@ -60,7 +60,7 @@ class GenerateRequest(BaseModel):
         if v is None:
             return None
         try:
-            iv = int(v)  # type: ignore[arg-type]
+            iv = int(v)
         except (TypeError, ValueError):
             raise ValueError("ats_max_iterations must be integer 5-7")
         if iv < 5 or iv > 7:
@@ -113,7 +113,11 @@ class GenerationResponse(BaseModel):
         if not self.ats_scores and self.iterations:
             self.ats_scores = [it["score"] for it in self.iterations if isinstance(it, dict) and "score" in it]
         if not self.ats_exit_reason and self.status == "completed":
-            self.ats_exit_reason = "threshold_met" if (self.ats_threshold and self.ats_report and self.ats_report.get("score", 0) >= self.ats_threshold) else "single_pass"
+            self.ats_exit_reason = (
+                "threshold_met"
+                if self.ats_threshold and self.ats_report and self.ats_report.get("score", 0) >= self.ats_threshold
+                else "single_pass"
+            )
         return self
 
 
@@ -132,11 +136,3 @@ class JDRequirements(BaseModel):
     aliases: dict[str, str] = Field(default_factory=dict)
 
     model_config = {"extra": "forbid"}
-
-
-class RewrittenResumeSections(BaseModel):
-    """Structured rewritten sections returned by ResumeWriterSkill."""
-    skills: str = Field(default="", description="Rewritten skills section")
-    projects: str = Field(default="", description="Rewritten projects section")
-
-    model_config = {"extra": "ignore"}

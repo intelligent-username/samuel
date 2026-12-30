@@ -23,19 +23,11 @@ PROJECTS_HEADERS = {
     "portfolio",
 }
 
-# Lag bounds (centralized per lag-08; no behavior change, same values)
+# Generation limits
 JD_MAX_CHARS = 24000
-ATS_SCORE_MIN = 70
-ATS_SCORE_MAX = 100
 ATS_MIN_ITERATIONS = 5
 ATS_MAX_ITERATIONS_CAP = 7
 LLM_OVERALL_TIMEOUT_S = 90
-SSE_BACKOFF_BASE_MS = 1000
-SSE_BACKOFF_MAX_MS = 30000
-SSE_ZOMBIE_POLL_MS = 2500
-COPIED_TOAST_MS = 2000
-RENAME_FOCUS_MS = 50
-JD_PERSIST_DEBOUNCE_MS = 500
 
 # Regex pattern matching any section boundary header line
 ANY_HEADER_RE = re.compile(
@@ -59,5 +51,3 @@ ANY_HEADER_RE = re.compile(
     r")\s*:?\s*$",
     re.IGNORECASE,
 )
-
-_ANY_HEADER = ANY_HEADER_RE
