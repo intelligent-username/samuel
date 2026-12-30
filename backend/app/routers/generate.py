@@ -9,21 +9,22 @@ from textwrap import dedent
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from sse_starlette.sse import EventSourceResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sse_starlette.sse import EventSourceResponse
 
 from app.config import settings
 from app.constants import JD_MAX_CHARS
-from app.database import get_db, async_session_factory
+from app.database import async_session_factory, get_db
 from app.models.generation import Generation
 from app.models.resume import Resume
 from app.models.user import User
+from app.orchestrator import Orchestrator
 from app.schemas import GenerateRequest, GenerationResponse
 from app.services.auth import get_session_user_id
 from app.services.encryption import decrypt
-from app.orchestrator import Orchestrator
+from app.services.pdf_extractor import pdf_matches_text
 from app.services.pdf_renderer import _text_to_html
 from app.utils.llm import LLMClient
 
@@ -68,6 +69,7 @@ async def start_generation(
         raise HTTPException(status_code=404, detail="Resume not found")
 
     import os
+
     env_key = getattr(settings, "openrouter_api_key", "") or os.environ.get("OPENROUTER_API_KEY", "")
     if not env_key and not user.openrouter_api_key:
         raise HTTPException(status_code=400, detail="OpenRouter API key not configured")
@@ -144,13 +146,7 @@ async def stream_generation(
                 "pdf_url": f"/generate/{generation.id}/download",
             })}
 
-        # Explicit CORS headers for SSE (browsers block EventSource without them even if middleware mis-handles streaming)
-        cors_headers = {
-            "Access-Control-Allow-Origin": request.headers.get("origin", "http://localhost:3000"),
-            "Access-Control-Allow-Credentials": "true",
-            "Cache-Control": "no-cache",
-        }
-        return EventSourceResponse(cached_event_generator(), headers=cors_headers)
+        return EventSourceResponse(cached_event_generator(), headers={"Cache-Control": "no-store"})
 
     # --- Live path: only for pending/running ---
     result = await db.execute(select(User).where(User.id == user_id))
@@ -167,14 +163,16 @@ async def stream_generation(
         try:
             api_key = decrypt(user.openrouter_api_key)
         except Exception as e:
-            logger.exception("Failed to decrypt stored OpenRouter key for user %s", user_id)
-            raise HTTPException(status_code=500, detail="Failed to decrypt stored API key — re-save it via dashboard (ENCRYPTION_KEY may have changed)") from e
+            logger.error("Key decryption failed: %s", type(e).__name__)
+            raise HTTPException(status_code=500, detail="Failed to decrypt stored API key") from e
 
     llm = LLMClient(api_key, groq_api_key=getattr(settings, "groq_api_key", "") or None)
     try:
         from app.services.ats_registry import registry
+
         ats_provider = registry.get_default()
-    except Exception:
+    except Exception as exc:
+        logger.warning("ATS provider unavailable: %s", type(exc).__name__)
         ats_provider = None
     orchestrator = Orchestrator(generation_id, llm, db, ats_provider=ats_provider)
 
@@ -183,17 +181,12 @@ async def stream_generation(
         if current_task:
             active_generation_tasks[generation_id] = current_task
         try:
-            use_loop = generation.ats_threshold not in (None, 0)
-            if use_loop:
-                async for event in orchestrator.run_with_ats_loop(ats_threshold=generation.ats_threshold, ats_max_iterations=generation.ats_max_iterations):
-                    if isinstance(event.get("data"), (dict, list)):
-                        event["data"] = json.dumps(event["data"])
-                    yield event
-            else:
-                async for event in orchestrator.run():
-                    if isinstance(event.get("data"), (dict, list)):
-                        event["data"] = json.dumps(event["data"])
-                    yield event
+            async for event in orchestrator.run_with_ats_loop(
+                ats_threshold=generation.ats_threshold, ats_max_iterations=generation.ats_max_iterations
+            ):
+                if isinstance(event.get("data"), (dict, list)):
+                    event["data"] = json.dumps(event["data"])
+                yield event
         except asyncio.CancelledError:
             logger.info("generation %s was stopped/cancelled by user", generation_id)
             try:
@@ -203,42 +196,32 @@ async def stream_generation(
                     if gen and gen.status != "completed":
                         gen.status = "failed"
                         await cancel_db.commit()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.error("Failed to persist cancellation: %s", type(exc).__name__)
             yield {"event": "error", "data": json.dumps({"message": "Generation stopped by user"})}
             raise
         except Exception as e:
-            logger.exception("generation %s failed", generation_id)
+            logger.error("Generation failed: %s", type(e).__name__)
             # Session may be tainted -> rollback first, then use fresh session to persist failed
             try:
                 await db.rollback()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.error("Generation rollback failed: %s", type(exc).__name__)
             try:
                 async with async_session_factory() as retry_db:
                     result2 = await retry_db.execute(select(Generation).where(Generation.id == generation_id))
                     gen = result2.scalar_one_or_none()
                     if gen and gen.status != "completed":
                         gen.status = "failed"
-                        # Persist debug path even on failure if orchestrator set it
-                        if not gen.skill_chain_debug_path:
-                            from pathlib import Path
-                            gen.skill_chain_debug_path = str(Path(settings.debug_dir) / str(generation_id))
                         await retry_db.commit()
-            except Exception:
-                logger.exception("failed to persist failed status for %s", generation_id)
-            # Never leak raw JD or API key; str(e) is safe (exception message only)
-            yield {"event": "error", "data": json.dumps({"message": str(e) or "Generation failed"})}
+            except Exception as exc:
+                logger.error("Failed to persist generation status: %s", type(exc).__name__)
+            yield {"event": "error", "data": json.dumps({"message": "Generation failed"})}
         finally:
             active_generation_tasks.pop(generation_id, None)
             await llm.close()
 
-    live_cors_headers = {
-        "Access-Control-Allow-Origin": request.headers.get("origin", "http://localhost:3000"),
-        "Access-Control-Allow-Credentials": "true",
-        "Cache-Control": "no-cache",
-    }
-    return EventSourceResponse(event_generator(), headers=live_cors_headers)
+    return EventSourceResponse(event_generator(), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{generation_id}/stop")
@@ -310,26 +293,13 @@ async def download_pdf(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Send the rewritten resume as PDF bytes.
-
-    Uses stored bytes when present. Rewrites the source PDF in place
-    with PyMuPDF when possible. Falls back to bundled
-    app/assets/resume.pdf when the record has no PDF bytes. Display
-    defaults to inline; uses attachment only with ?download=true|1."""
+    """Send a verified PDF of the selected resume."""
     user_id = get_session_user_id(request)
-    if user_id:
-        result = await db.execute(
-            select(Generation)
-            .where(Generation.id == generation_id, Generation.user_id == user_id)
-            .options(selectinload(Generation.resume))
-        )
-    else:
-        # Fallback for iframe preview subrequests where browsers block cross-port cookies
-        result = await db.execute(
-            select(Generation)
-            .where(Generation.id == generation_id)
-            .options(selectinload(Generation.resume))
-        )
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    result = await db.execute(
+        select(Generation).where(Generation.id == generation_id, Generation.user_id == user_id)
+    )
     generation = result.scalar_one_or_none()
     if not generation:
         raise HTTPException(status_code=404, detail="Generation not found")
@@ -340,46 +310,20 @@ async def download_pdf(
     if not generation.rewritten_resume_text:
         raise HTTPException(status_code=400, detail="No rewritten resume available")
 
-    if generation.pdf_content:
-        pdf_bytes = generation.pdf_content
-    elif generation.resume and generation.resume.pdf_content:
-        from app.services.pdf_extractor import rewrite_pdf_layout_async
-        try:
-            pdf_bytes = await rewrite_pdf_layout_async(generation.resume.pdf_content, generation.rewritten_resume_text or "")
-        except Exception:
-            pdf_bytes = generation.resume.pdf_content
-        generation.pdf_content = pdf_bytes
-        await db.commit()
-    else:
-        # Fallback to local asset if DB record lacks binary content
-        from pathlib import Path
-        fallback_path = Path(__file__).parent.parent / "assets" / "resume.pdf"
-        if fallback_path.exists():
-            from app.services.pdf_extractor import rewrite_pdf_layout_async
-            raw_pdf = await asyncio.to_thread(fallback_path.read_bytes)
-            try:
-                pdf_bytes = await rewrite_pdf_layout_async(raw_pdf, generation.rewritten_resume_text or "")
-            except Exception:
-                pdf_bytes = raw_pdf
-            generation.pdf_content = pdf_bytes
-            if generation.resume and not generation.resume.pdf_content:
-                generation.resume.pdf_content = raw_pdf
-            await db.commit()
-        else:
-            raise HTTPException(status_code=404, detail="Original resume PDF not available")
-
-    origin = request.headers.get("origin") or "http://localhost:3000"
+    pdf_bytes = await _verified_pdf(generation.pdf_content, generation.rewritten_resume_text)
     filename = _sanitize_pdf_filename(generation.title)
-    encoded_filename = urllib.parse.quote(filename)
+    ascii_filename = filename.encode("ascii", "ignore").decode("ascii").strip(". ") or "generated_resume.pdf"
+    encoded_filename = urllib.parse.quote(filename, safe="")
     is_download = request.query_params.get("download", "").lower() in ("true", "1")
     disposition = "attachment" if is_download else "inline"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'{disposition}; filename="{filename}"; filename*=UTF-8\'\'{encoded_filename}',
-            "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Credentials": "true",
+            "Content-Disposition": (
+                f'{disposition}; filename="{ascii_filename}"; filename*=UTF-8\'\'{encoded_filename}'
+            ),
+            "Cache-Control": "no-store",
         },
     )
 
@@ -390,23 +334,19 @@ async def preview_html(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Return styled HTML for the in-app previewer.
-
-    Builds HTML from rewritten text with the shared _text_to_html
-    helper, which recovers skills/projects JSON via regex fallback."""
+    """Return styled HTML for the selected text."""
     user_id = get_session_user_id(request)
-    if user_id:
-        result = await db.execute(
-            select(Generation).where(Generation.id == generation_id, Generation.user_id == user_id)
-        )
-    else:
-        result = await db.execute(
-            select(Generation).where(Generation.id == generation_id)
-        )
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    result = await db.execute(
+        select(Generation).where(Generation.id == generation_id, Generation.user_id == user_id)
+    )
     generation = result.scalar_one_or_none()
     if not generation:
         raise HTTPException(status_code=404, detail="Generation not found")
 
+    if generation.status != "completed":
+        raise HTTPException(status_code=400, detail="Generation not completed yet")
     if not generation.rewritten_resume_text:
         raise HTTPException(status_code=400, detail="No rewritten resume available")
 
@@ -455,15 +395,25 @@ async def preview_html(
         </body>
         </html>
     """)
-    origin = request.headers.get("origin") or "http://localhost:3000"
     return Response(
         content=html_content,
         media_type="text/html",
-        headers={
-            "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Credentials": "true",
-        },
+        headers={"Cache-Control": "no-store"},
     )
+
+
+async def _verified_pdf(pdf_bytes: bytes | None, text: str) -> bytes:
+    from app.services.pdf_renderer import render_resume_to_pdf
+
+    try:
+        if pdf_bytes and await asyncio.to_thread(pdf_matches_text, pdf_bytes, text):
+            return pdf_bytes
+        rendered = await asyncio.to_thread(render_resume_to_pdf, text)
+        if rendered and await asyncio.to_thread(pdf_matches_text, rendered, text):
+            return rendered
+    except Exception as exc:
+        logger.error("PDF delivery failed: %s", type(exc).__name__)
+    raise HTTPException(status_code=503, detail="Resume PDF unavailable")
 
 
 @lru_cache(maxsize=128)
@@ -474,7 +424,7 @@ def _sanitize_pdf_filename(title: str | None) -> str:
     appends .pdf when missing. Falls back to generated_resume.pdf."""
     if not title or not title.strip():
         return "generated_resume.pdf"
-    safe = re.sub(r'[\/\\:*?"<>|\x00-\x1f]', "", title.strip())
+    safe = re.sub(r'[/\\:*?"<>|\x00-\x1f\x7f]', "", title.strip())
     safe = safe.strip(". ")
     if not safe:
         return "generated_resume.pdf"
