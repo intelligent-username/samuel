@@ -32,6 +32,7 @@ export default function GenerationStatusChip({
   const meta = STATUS_META[gen.status] ?? STATUS_META.pending;
   const isHovered = hoveredTagGenId === gen.id;
   const isActionBusy = actionGenId === gen.id;
+  const issues = gen.ats_report?.details?.issues ?? gen.ats_report?.issues;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.35rem" }}>
@@ -144,12 +145,12 @@ export default function GenerationStatusChip({
                 ? "rgba(252, 106, 3, 0.15)"
                 : "rgba(153, 27, 27, 0.15)",
           }}
-          title={gen.ats_report.issues?.length ? `${gen.ats_report.issues.length} issues` : undefined}
+          title={issues?.length ? `${issues.length} issues` : undefined}
         >
           ATS {gen.ats_report.score}/100
-          {Array.isArray(gen.ats_report.issues) && gen.ats_report.issues.length > 0 && !compact && (
+          {Array.isArray(issues) && issues.length > 0 && !compact && (
             <span style={{ marginLeft: "0.35rem", fontSize: "0.68rem", opacity: 0.85 }}>
-              · {gen.ats_report.issues.length} issues
+              · {issues.length} issues
             </span>
           )}
         </span>

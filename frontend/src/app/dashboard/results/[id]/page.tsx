@@ -31,6 +31,7 @@ export default function ResultsPage() {
     atsScore,
     rewrittenResume,
     pdfBlobUrl,
+    pdfUnavailable,
     fatalError,
     setFatalError,
     connectionRetrying,
@@ -56,6 +57,10 @@ export default function ResultsPage() {
   const [loadingJd, setLoadingJd] = useState(false);
   const [copiedJd, setCopiedJd] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setDownloadError(null);
+  }, [params.id]);
 
   useEffect(() => {
     return () => {
@@ -209,14 +214,22 @@ export default function ResultsPage() {
         {/* Preview & Action Buttons */}
         {rewrittenResume && (
           <>
-            <ResumePreviewer
-              generationId={params.id}
-              generationTitle={generationTitle}
-              pdfBlobUrl={pdfBlobUrl}
-              onError={(err) => setDownloadError(err)}
-            />
+            {pdfUnavailable ? (
+              <div className="nm-card" style={{ overflowY: "auto", flex: 1 }}>
+                <p role="status">PDF preview unavailable. Showing resume text.</p>
+                <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{rewrittenResume}</pre>
+              </div>
+            ) : (
+              <ResumePreviewer
+                generationId={params.id}
+                generationTitle={generationTitle}
+                pdfBlobUrl={pdfBlobUrl}
+                onError={(err) => setDownloadError(err)}
+              />
+            )}
 
             <ResultsActionBar
+              key={params.id}
               generationId={params.id}
               pdfFileName={pdfFileName}
               jdOpen={jdOpen}
@@ -227,6 +240,7 @@ export default function ResultsPage() {
               onToggleAtsDetails={() => setAtsDetailsOpen((v) => !v)}
               onError={(err) => setDownloadError(err || null)}
             />
+            {downloadError && <p role="alert" className="text-sm" style={{ color: "var(--color-destructive)" }}>{downloadError}</p>}
 
             <AtsDetailsModal
               open={atsDetailsOpen}

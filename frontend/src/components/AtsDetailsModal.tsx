@@ -32,8 +32,7 @@ export default function AtsDetailsModal({
 
   if (!open) return null;
 
-  const targetScore = currentThreshold ?? atsScores[0] ?? 80;
-
+  const hasTarget = currentThreshold !== null && currentThreshold > 0;
   const displayIterations =
     iterations && iterations.length > 0
       ? iterations
@@ -51,6 +50,9 @@ export default function AtsDetailsModal({
     >
       <div
         className="nm-card custom-scrollbar"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ats-details-title"
         style={{
           maxWidth: "460px",
           width: "100%",
@@ -65,12 +67,11 @@ export default function AtsDetailsModal({
       >
         <div className="panel-header" style={{ marginBottom: 0, paddingBottom: "0.5rem" }}>
           <div>
-            <h3 style={{ fontSize: "1.05rem", fontWeight: 700, margin: 0 }}>
+            <h3 id="ats-details-title" style={{ fontSize: "1.05rem", fontWeight: 700, margin: 0 }}>
               ATS Score Details
             </h3>
-            <p className="text-muted text-xs" style={{ margin: "0.2rem 0 0" }}>
-              Target: {targetScore} / 100
-            </p>
+            {atsScore !== null && <p className="text-muted text-xs" style={{ margin: "0.2rem 0 0" }}>Selected score: {atsScore} / 100</p>}
+            {hasTarget && <p className="text-muted text-xs" style={{ margin: "0.2rem 0 0" }}>Target: {currentThreshold} / 100</p>}
           </div>
           <button
             type="button"
@@ -78,6 +79,7 @@ export default function AtsDetailsModal({
             className="btn btn-ghost btn-xs close-btn"
             style={{ fontSize: "1.1rem", padding: "0.2rem 0.5rem" }}
             title="Close (Esc)"
+            aria-label="Close ATS score details"
           >
             ×
           </button>
@@ -93,23 +95,23 @@ export default function AtsDetailsModal({
                 exitReason === "threshold_met"
                   ? "var(--color-success)"
                   : exitReason === "stagnation"
-                  ? "#f59e0b"
+                  ? "var(--color-accent)"
                   : "var(--color-border)",
             }}
           >
             {exitReason === "threshold_met" && (
               <span style={{ color: "var(--color-success)", fontWeight: 600 }}>
-                ✓ Target met ({atsScore}/{targetScore})
+                {hasTarget ? "✓ Target met" : "Completed"}
               </span>
             )}
             {exitReason === "stagnation" && (
-              <span>Paused: improvement stalled below 3% for 3 tries (final {atsScore})</span>
+              <span>Stopped: improvement stalled</span>
             )}
             {exitReason === "max_iterations" && (
-              <span>Reached max tries: final {atsScore}/{targetScore}</span>
+              <span>Reached maximum attempts</span>
             )}
             {exitReason === "single_pass" && (
-              <span>Single pass: completed (final {atsScore}/{targetScore})</span>
+              <span>Single pass completed</span>
             )}
           </div>
         )}
@@ -121,7 +123,7 @@ export default function AtsDetailsModal({
             </h4>
             <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: "0.4rem" }}>
               {displayIterations.map((it) => {
-                const isMet = currentThreshold !== null && it.score >= currentThreshold;
+                const isMet = hasTarget && it.score >= currentThreshold;
                 return (
                   <li
                     key={it.iteration}
@@ -137,7 +139,7 @@ export default function AtsDetailsModal({
                     }}
                   >
                     <span className="font-mono">
-                      Iter {it.iteration} — {it.score}/{targetScore}
+                      Iter {it.iteration} — {it.score}/100
                     </span>
                     <span
                       style={{
@@ -146,7 +148,7 @@ export default function AtsDetailsModal({
                         color: isMet ? "var(--color-success)" : "var(--color-muted-fg)",
                       }}
                     >
-                      {isMet ? "✓ met" : "retrying"}
+                      {isMet ? "✓ met" : ""}
                     </span>
                   </li>
                 );

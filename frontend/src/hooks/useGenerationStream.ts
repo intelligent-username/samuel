@@ -2,16 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createGenerationStream, fetchGeneration, getDownloadUrl } from "@/lib/api";
-import type { StepProgress } from "@/lib/types";
+import type { Generation, StepProgress } from "@/lib/types";
 
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_MAX_MS = 30000;
 
-function parseEventData<T = any>(rawData: any): T {
+function parseEventData<T>(rawData: unknown): T {
   if (typeof rawData === "object" && rawData !== null) return rawData as T;
   if (typeof rawData !== "string") return {} as T;
   try {
-    return JSON.parse(rawData);
+    return JSON.parse(rawData) as T;
   } catch {
     console.warn("SSE non-JSON payload dropped");
     return {} as T;
@@ -31,6 +31,7 @@ export function useGenerationStream(generationId: string) {
   const [atsScore, setAtsScore] = useState<number | null>(null);
   const [rewrittenResume, setRewrittenResume] = useState<string | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfUnavailable, setPdfUnavailable] = useState(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [connectionRetrying, setConnectionRetrying] = useState(false);
   const [jobDescription, setJobDescription] = useState<string | null>(null);
@@ -39,36 +40,60 @@ export function useGenerationStream(generationId: string) {
   const [exitReason, setExitReason] = useState<string | null>(null);
   const [atsScores, setAtsScores] = useState<number[]>([]);
   const [currentThreshold, setCurrentThreshold] = useState<number | null>(null);
+  const [stateId, setStateId] = useState(generationId);
 
   const activeIterationRef = useRef<number>(1);
+  const liveRef = useRef(false);
+
+  const hydrate = (gen: Generation) => {
+    setGenerationTitle(gen.title ?? null);
+    setJobDescription(gen.job_description_text || null);
+    setCurrentThreshold(gen.ats_threshold ?? null);
+    if (gen.status === "completed") {
+      const history = gen.iterations?.length
+        ? gen.iterations
+        : (gen.ats_scores ?? []).map((score, index) => ({ iteration: index + 1, score }));
+      setIterations(history);
+      setAtsScores(history.map((item) => item.score));
+      setExitReason(gen.ats_exit_reason ?? null);
+      setAtsScore(gen.ats_report?.score ?? gen.ats_score ?? null);
+      setRewrittenResume(gen.rewritten_resume_text);
+      setFatalError(null);
+      setDone(true);
+      setSteps((prev) => prev.map((step) => ({ ...step, status: "done" })));
+    } else if (gen.status === "failed") {
+      setFatalError(gen.error_message || "Generation failed.");
+    }
+  };
 
   // Initial check
   useEffect(() => {
     let active = true;
+    liveRef.current = false;
+    setStateId(generationId);
+    activeIterationRef.current = 1;
+    setSteps(INITIAL_STEPS);
+    setDone(false);
+    setAtsScore(null);
+    setRewrittenResume(null);
+    setPdfBlobUrl(null);
+    setPdfUnavailable(false);
+    setFatalError(null);
+    setConnectionRetrying(false);
+    setJobDescription(null);
+    setGenerationTitle(null);
+    setIterations([]);
+    setExitReason(null);
+    setAtsScores([]);
+    setCurrentThreshold(null);
     fetchGeneration(generationId)
       .then((gen) => {
         if (!active) return;
-        if (gen.title) setGenerationTitle(gen.title);
-        if (gen.job_description_text) setJobDescription(gen.job_description_text);
-        if (gen.ats_threshold !== undefined && gen.ats_threshold !== null) setCurrentThreshold(gen.ats_threshold);
-        if (gen.ats_exit_reason) setExitReason(gen.ats_exit_reason);
-        if (gen.ats_scores && gen.ats_scores.length > 0) setAtsScores(gen.ats_scores);
-        if (gen.iterations && gen.iterations.length > 0) {
-          setIterations(gen.iterations);
-        } else if (gen.ats_scores && gen.ats_scores.length > 0) {
-          setIterations(gen.ats_scores.map((score, idx) => ({ iteration: idx + 1, score })));
-        }
-        if (gen.status === "completed" && gen.rewritten_resume_text) {
-          setRewrittenResume(gen.rewritten_resume_text);
-          setDone(true);
-          const score = gen.ats_score ?? gen.ats_report?.score;
-          if (score !== undefined && score !== null) {
-            setAtsScore(score);
-            setIterations((prev) => (prev.length > 0 ? prev : [{ iteration: 1, score }]));
-          }
-          setSteps((prev) => prev.map((s) => ({ ...s, status: "done" })));
-        } else if (gen.status === "failed") {
-          setFatalError(gen.error_message || "Generation failed.");
+        if (!liveRef.current) hydrate(gen);
+        else {
+          setGenerationTitle(gen.title ?? null);
+          setJobDescription(gen.job_description_text || null);
+          setCurrentThreshold((prev) => prev ?? gen.ats_threshold ?? null);
         }
       })
       .catch(() => null);
@@ -110,6 +135,8 @@ export function useGenerationStream(generationId: string) {
     };
 
     es.addEventListener("step-start", (e: MessageEvent) => {
+      liveRef.current = true;
+      setFatalError(null);
       setConnectionRetrying(false);
       const data = parseEventData<{ step?: string; message?: string }>(e.data);
       if (!data.step) return;
@@ -156,12 +183,17 @@ export function useGenerationStream(generationId: string) {
     });
 
     es.addEventListener("ats_evaluation", (e: MessageEvent) => {
+      liveRef.current = true;
       setConnectionRetrying(false);
       const data = parseEventData<{ score?: number; threshold?: number; iteration?: number; will_retry?: boolean }>(e.data);
       if (data.score !== undefined) {
+        const score = data.score;
         const iter = data.iteration ?? activeIterationRef.current;
-        setAtsScores((prev) => [...prev, data.score!]);
-        setIterations((prev) => [...prev, { iteration: iter, score: data.score! }]);
+        setIterations((prev) => {
+          const next = [...prev.filter((item) => item.iteration !== iter), { iteration: iter, score }]
+            .sort((a, b) => a.iteration - b.iteration);
+          return next;
+        });
         if (data.threshold !== undefined) setCurrentThreshold(data.threshold);
 
         const aKey = `ats_${iter}`;
@@ -186,34 +218,27 @@ export function useGenerationStream(generationId: string) {
     });
 
     es.addEventListener("done", (e: MessageEvent) => {
+      liveRef.current = true;
       clearBackoff();
       const data = parseEventData<{ ats_score?: number; ats_scores?: number[]; exit_reason?: string; iterations?: Array<{ iteration: number; score: number }>; threshold?: number; rewritten_resume?: string }>(e.data);
       if (data.rewritten_resume) {
         setRewrittenResume(data.rewritten_resume);
       }
       setDone(true);
+      setFatalError(null);
+      setConnectionRetrying(false);
       if (data.ats_score !== undefined) setAtsScore(data.ats_score);
       if (data.ats_scores && data.ats_scores.length > 0) setAtsScores(data.ats_scores);
       if (data.exit_reason) setExitReason(data.exit_reason);
       if (data.iterations && data.iterations.length > 0) {
         setIterations(data.iterations);
+      } else if (data.ats_scores?.length) {
+        setIterations(data.ats_scores.map((score, index) => ({ iteration: index + 1, score })));
       }
       if (data.threshold !== undefined) setCurrentThreshold(data.threshold);
 
       // Complete all steps
       setSteps((prev) => prev.map((s) => (s.status === "running" || s.status === "pending" ? { ...s, status: "done" } : s)));
-
-      // Sync final database state
-      fetchGeneration(generationId)
-        .then((gen) => {
-          if (gen.rewritten_resume_text) setRewrittenResume(gen.rewritten_resume_text);
-          if (gen.title) setGenerationTitle(gen.title);
-          if (gen.job_description_text) setJobDescription(gen.job_description_text);
-          if (gen.ats_scores && gen.ats_scores.length > 0) setAtsScores(gen.ats_scores);
-          if (gen.ats_exit_reason) setExitReason(gen.ats_exit_reason);
-          if (gen.ats_report?.score !== undefined) setAtsScore(gen.ats_report.score);
-        })
-        .catch(() => null);
 
       es.close();
     });
@@ -226,6 +251,7 @@ export function useGenerationStream(generationId: string) {
         );
       }
       setFatalError(data.error || data.message || "A step failed during generation.");
+      setRewrittenResume(null);
       es.close();
     });
 
@@ -238,9 +264,9 @@ export function useGenerationStream(generationId: string) {
       fetchPending = true;
       fetchGeneration(generationId)
         .then((gen) => {
+          if (closed || controller.signal.aborted) return;
           if (gen.status === "completed") {
-            if (gen.rewritten_resume_text) setRewrittenResume(gen.rewritten_resume_text);
-            setDone(true);
+            hydrate(gen);
             setConnectionRetrying(false);
             clearBackoff();
             es.close();
@@ -292,7 +318,8 @@ export function useGenerationStream(generationId: string) {
 
   // PDF blob fetch
   useEffect(() => {
-    if (!done || !rewrittenResume) return;
+    if (stateId !== generationId || !done || !rewrittenResume) return;
+    let active = true;
     let url: string | null = null;
     fetch(getDownloadUrl(generationId), { credentials: "include" })
       .then((res) => {
@@ -300,32 +327,35 @@ export function useGenerationStream(generationId: string) {
         return res.blob();
       })
       .then((blob) => {
+        if (!active) return;
         url = URL.createObjectURL(blob);
         setPdfBlobUrl(url);
       })
-      .catch(() => setPdfBlobUrl(null));
+      .catch(() => { if (active) { setPdfBlobUrl(null); setPdfUnavailable(true); } });
 
     return () => {
+      active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [done, rewrittenResume, generationId]);
+  }, [done, rewrittenResume, generationId, stateId]);
 
   return {
-    steps,
-    done,
-    atsScore,
-    rewrittenResume,
-    pdfBlobUrl,
-    fatalError,
+    steps: stateId === generationId ? steps : INITIAL_STEPS,
+    done: stateId === generationId && done,
+    atsScore: stateId === generationId ? atsScore : null,
+    rewrittenResume: stateId === generationId ? rewrittenResume : null,
+    pdfBlobUrl: stateId === generationId ? pdfBlobUrl : null,
+    pdfUnavailable: stateId === generationId && pdfUnavailable,
+    fatalError: stateId === generationId ? fatalError : null,
     setFatalError,
-    connectionRetrying,
-    jobDescription,
+    connectionRetrying: stateId === generationId && connectionRetrying,
+    jobDescription: stateId === generationId ? jobDescription : null,
     setJobDescription,
-    generationTitle,
+    generationTitle: stateId === generationId ? generationTitle : null,
     setGenerationTitle,
-    iterations,
-    exitReason,
-    atsScores,
-    currentThreshold,
+    iterations: stateId === generationId ? iterations : [],
+    exitReason: stateId === generationId ? exitReason : null,
+    atsScores: stateId === generationId ? (iterations.length ? iterations.map((item) => item.score) : atsScores) : [],
+    currentThreshold: stateId === generationId ? currentThreshold : null,
   };
 }
