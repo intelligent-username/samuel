@@ -6,7 +6,6 @@ from textwrap import dedent
 
 import fitz
 
-
 _CSS = dedent("""
     body { font-family: 'Helvetica', 'Arial', sans-serif; font-size: 11pt;
            line-height: 1.5; margin: 0.75in; color: #1a1a1a; }

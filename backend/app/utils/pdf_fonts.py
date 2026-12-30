@@ -1,6 +1,6 @@
+import re
 from functools import lru_cache
 from pathlib import Path
-import re
 
 import fitz
 
@@ -50,7 +50,10 @@ class SpanStyle:
     """Style properties for one type of text element."""
     __slots__ = ("font_raw", "font", "font_obj", "size", "color", "x", "flags")
 
-    def __init__(self, font_raw: str, font_name: str, font_obj: fitz.Font, size: float, color: int, x: float, flags: int = 0):
+    def __init__(
+        self, font_raw: str, font_name: str, font_obj: fitz.Font,
+        size: float, color: int, x: float, flags: int = 0,
+    ):
         self.font_raw = font_raw
         self.font = font_name
         self.font_obj = font_obj
@@ -62,6 +65,19 @@ class SpanStyle:
     @property
     def is_bold(self) -> bool:
         return bool(self.flags & (1 << 4)) or "bold" in self.font_raw.lower()
+
+
+def register_section_font(page, style: SpanStyle) -> bool:
+    """Register embedded or system fonts after page redaction."""
+    if not style.font.startswith(("emb_", "sys_")):
+        return True
+    try:
+        buffer = style.font_obj.buffer
+        if not buffer:
+            return False
+        return bool(page.insert_font(fontname=style.font, fontbuffer=buffer))
+    except Exception:
+        return False
 
 
 def setup_page_fonts(doc, page) -> dict[str, tuple[str, fitz.Font]]:

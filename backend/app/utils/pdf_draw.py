@@ -1,4 +1,4 @@
-from app.utils.pdf_fonts import wrap_to_pixel_width
+from app.utils.pdf_fonts import register_section_font, wrap_to_pixel_width
 
 
 def _fits_width(lines: list[str], font, size: float, width: float) -> bool:
@@ -48,6 +48,8 @@ def insert_section_text(page, profile: dict, text: str) -> bool:
     """Write replacement text line-by-line, filling margins precisely with true font metrics."""
     sub = profile["subheader_style"]
     body = profile["body_style"]
+    if not register_section_font(page, body) or not register_section_font(page, sub):
+        return False
     bullet_char = profile["bullet_char"]
     bullet_x = profile["bullet_x"]
     text_x = profile["text_x"]

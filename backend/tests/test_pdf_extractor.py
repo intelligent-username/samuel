@@ -1,9 +1,11 @@
 import fitz
 
+import app.utils.pdf_draw as pdf_draw
 from app.services.pdf_extractor import (
     _extract_section,
     _normalize_header,
     extract_sections,
+    extract_text_from_pdf,
     pdf_matches_text,
     replace_sections_in_text,
     rewrite_pdf_layout,
@@ -172,6 +174,16 @@ def test_pdf_roundtrip_and_agreement():
     assert not pdf_matches_text(pdf, text + " extra")
 
 
+def test_ligatures_preserve_technical_punctuation():
+    text = "office efficiency file flow C++ C#"
+    pdf = _render_with_fitz(text)
+    assert extract_text_from_pdf(pdf) == text
+    assert pdf_matches_text(pdf, text)
+    assert pdf_matches_text(pdf, "o\ufb00ice e\ufb03ciency \ufb01le \ufb02ow C++ C#")
+    assert not pdf_matches_text(pdf, text.replace("C++", "C"))
+    assert not pdf_matches_text(pdf, text.replace("C#", "C"))
+
+
 def test_layout_patch_fails_safely_when_section_missing():
     doc = fitz.open()
     page = doc.new_page()
@@ -223,3 +235,47 @@ def test_fallback_renders_bullets_and_preserves_neighbors():
 
 def test_renderer_does_not_treat_hyphenated_text_as_bullet():
     assert "<p>-legacy-tool</p>" in _text_to_html("-legacy-tool")
+
+
+def test_in_place_rewrite_registers_embedded_fonts(monkeypatch):
+    with fitz.open() as doc:
+        page = doc.new_page()
+        buffer = fitz.Font("helv").buffer
+        page.insert_font(fontname="fixturefont", fontbuffer=buffer)
+        page.insert_text((72, 50), "Jane", fontname="fixturefont")
+        page.insert_text((72, 80), "Skills", fontname="fixturefont")
+        page.insert_text((72, 110), "Python and programming technologies", fontname="fixturefont")
+        page.insert_text((72, 200), "Experience", fontname="fixturefont")
+        page.insert_text((72, 230), "Engineer", fontname="fixturefont")
+        original = doc.tobytes()
+
+    registered = []
+    register = pdf_draw.register_section_font
+
+    def track_registration(page, style):
+        registered.append(style.font)
+        return register(page, style)
+
+    monkeypatch.setattr(pdf_draw, "register_section_font", track_registration)
+    result = rewrite_pdf_layout(original, "## Skills\n### Tools\nC#")
+    assert result
+    assert len(registered) >= 2
+    assert any(name.startswith("emb_") for name in registered)
+    assert pdf_matches_text(result, "Jane\nSkills\nTools\nC#\nExperience\nEngineer")
+
+
+def test_rendered_pdf_uses_full_text_fallback_when_font_registration_fails(monkeypatch):
+    original = "Jane\n\n## Skills\nPython\n\n## Projects\nOld project\n\n## Experience\nEngineer"
+    edited = "Jane\n\n## Skills\nC#\n\n## Projects\nOld project\n\n## Experience\nEngineer"
+    source = _render_with_fitz(original)
+    registrations = []
+
+    def reject_font(page, style):
+        registrations.append(style.font)
+        return False
+
+    monkeypatch.setattr(pdf_draw, "register_section_font", reject_font)
+    result = rewrite_pdf_layout(source, "## Skills\nC#\n\n## Projects\nOld project")
+    assert registrations
+    assert result == b""
+    assert pdf_matches_text(_render_with_fitz(edited), edited)

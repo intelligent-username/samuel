@@ -15,6 +15,16 @@ from app.utils.pdf_layout import (
 
 _normalize_header = normalize_header
 
+_LATIN_LIGATURES = str.maketrans({
+    "\ufb00": "ff",
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\ufb03": "ffi",
+    "\ufb04": "ffl",
+    "\ufb05": "st",
+    "\ufb06": "st",
+})
+
 
 def extract_text_from_pdf(content: bytes) -> str:
     """Extract all text from a PDF document."""
@@ -24,10 +34,11 @@ def extract_text_from_pdf(content: bytes) -> str:
 def _extract_text_from_pdf_sync(content: bytes) -> str:
     with fitz.open(stream=content, filetype="pdf") as doc:
         text_parts = [page.get_text(sort=True) for page in doc]
-    return "\n".join(text_parts).strip()
+    return "\n".join(text_parts).strip().translate(_LATIN_LIGATURES)
 
 
 def _comparable_text(text: str) -> str:
+    text = text.translate(_LATIN_LIGATURES)
     text = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]+", "", text)
     text = re.sub(r"(?m)^[ \t]*(?:[•▪·●◦‣][ \t]*|[-*–][ \t]+)", "", text)
     text = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", text)
@@ -103,7 +114,11 @@ def _patch_document(doc, skills_text: str, projects_text: str) -> bytes:
 
             page.add_redact_annot(rect, fill=(1, 1, 1))
             page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
-            if not insert_section_text(page, profile, replacement_text):
+            try:
+                inserted = insert_section_text(page, profile, replacement_text)
+            except Exception:
+                return b""
+            if not inserted:
                 return b""
 
         restore_ruling_lines(page, saved_lines)
