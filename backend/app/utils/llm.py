@@ -65,14 +65,8 @@ GROQ_MODELS = [
     "openai/gpt-oss-120b",
 ]
 
-# OpenRouter fallback — use base slugs (free suffix now 404 for these models). Groq is prioritized; this is backup.
-OPENROUTER_MODELS = [
-    "deepseek/deepseek-v4-flash-0731",
-    "openai/gpt-oss-20b",
-    "amazon/nova-micro-v1",
-    "nex-agi/nex-n2-mini",
-    "mistralai/mistral-nemo",
-]
+# Limit fallback latency to one OpenRouter model after Groq.
+OPENROUTER_FALLBACK_MODEL = "deepseek/deepseek-v4-flash-0731"
 
 _RETRYABLE = {429, 500, 502, 503, 504}
 
@@ -80,13 +74,10 @@ try:
     from app.constants import LLM_OVERALL_TIMEOUT_S as LLM_OVERALL_TIMEOUT
 except ImportError:
     LLM_OVERALL_TIMEOUT = 90
-OPENROUTER_FALLBACK_MODELS = 1
 
 
 class LLMClient:
     def __init__(self, api_key: str, groq_api_key: str | None = None):
-        self.api_key = api_key
-        self.groq_api_key = groq_api_key
         self._client = httpx.AsyncClient(
             base_url=OPENROUTER_BASE,
             headers={
@@ -132,20 +123,16 @@ class LLMClient:
             return content
         return content
 
-    async def _chat(self, client: httpx.AsyncClient, model: str | list[str], prompt: str) -> str | None:
+    async def _chat(self, client: httpx.AsyncClient, model: str, prompt: str) -> str | None:
         """Single chat completion. Returns content, or None on retryable/exhausted failure."""
         payload: dict = {
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.3,
+            "model": model,
         }
         if client == self._client:
             payload["data_collection"] = "deny"
             payload["sort"] = "throughput"
-
-        if isinstance(model, list):
-            payload["models"] = model
-        else:
-            payload["model"] = model
 
         for attempt in range(3):
             resp = None
@@ -190,13 +177,10 @@ class LLMClient:
         return None
 
     async def _complete_openrouter(self, prompt: str) -> str:
-        # Groq-first; single OpenRouter fallback model keeps worst case bounded
-        for model in OPENROUTER_MODELS[:OPENROUTER_FALLBACK_MODELS]:
-            content = await self._chat(self._client, model, prompt)
-            if content is not None:
-                return content
-        # If all single models failed, raise (Groq already tried via complete())
-        raise RuntimeError("LLM request failed after 3 attempts (all Groq + OpenRouter free models)")
+        content = await self._chat(self._client, OPENROUTER_FALLBACK_MODEL, prompt)
+        if content is None:
+            raise RuntimeError("LLM request failed after 3 attempts (all Groq + OpenRouter free models)")
+        return content
 
     async def close(self):
         await self._client.aclose()
