@@ -8,7 +8,7 @@ The JD Parser skill reads the pasted job text. It returns structured needs: hard
 
 ## Step 2: Rank projects
 
-The Project Matcher skill compares synced GitHub repos to those needs. It uses LLM ranking, not vector search. Ranked repo identities are verified against the synced sources.
+The Project Matcher compares up to 30 non-private synced repos, ordered by stars, to those needs. It uses LLM ranking, not vector search. Ranked repo identities are verified against the synced sources.
 
 ## Step 3: Rewrite Skills and Projects
 
@@ -16,10 +16,10 @@ The writer makes separate evidence-based calls for Skills and Projects when each
 
 ## Step 4: Check ATS score
 
-A deterministic engine estimates the resume's match to the job description. It does not predict a real ATS decision. With a threshold set, retries stop when it is met, scores stagnate, or the iteration cap is reached.
+A deterministic engine estimates the resume's match to the job description. It does not predict a real ATS decision. An omitted or zero threshold uses one pass; otherwise retries stop at the threshold, stagnation, or the 5-7 attempt cap.
 
 ## Step 5: Return the result
 
-The highest-scoring valid rewrite is selected, with the first kept on ties. Its text, report, and PDF correspond; attempt scores remain in chronological order.
+The highest-scoring valid rewrite is selected, with the first kept on ties. Its text, report, and available PDF correspond; attempt scores remain in chronological order.
 
 PDF layout preservation is best-effort. A verified in-place rewrite is preferred; otherwise, a verified full-text reflow is attempted. The PDF is unavailable if neither succeeds.

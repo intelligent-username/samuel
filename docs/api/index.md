@@ -1,6 +1,6 @@
 # Samuel API
 
-Samuel is an LLM-powered resume rewriter. It reads a user's resume PDF, fetches their public GitHub repositories, matches repository data against a target job description, rewrites the skills and projects sections, runs an ATS compatibility check, and streams progress live to the frontend.
+Samuel is an LLM-powered resume rewriter. It reads a user's resume PDF, syncs GitHub repositories, matches public cached repositories against a target job description, rewrites the skills and projects sections, runs an ATS compatibility check, and streams progress live to the frontend.
 
 ## Base URL
 
@@ -10,7 +10,7 @@ http://localhost:8000
 
 ## Authentication
 
-This API uses GitHub OAuth with session cookies. All endpoints except `GET /auth/login` require a valid `session` cookie. See the [Authentication guide](authentication.md) for details.
+This API uses GitHub OAuth with session cookies. Protected endpoints require a valid `session` cookie. Health, login, callback, and logout do not require one. See the [Authentication guide](authentication.md) for details.
 
 ## Resource Groups
 
@@ -20,7 +20,7 @@ This API uses GitHub OAuth with session cookies. All endpoints except `GET /auth
 | [GitHub](endpoints/github.md) | Sync and list cached GitHub repositories |
 | [Resume](endpoints/resume.md) | Upload PDF resumes and store API keys |
 | [Generate](endpoints/generate.md) | Start and stream the resume rewriting pipeline |
-| [History](endpoints/history.md) | Browse past generations and download results |
+| [History](endpoints/history.md) | Browse and manage past generations |
 
 ## Quick Endpoint Reference
 
@@ -31,7 +31,7 @@ This API uses GitHub OAuth with session cookies. All endpoints except `GET /auth
 | `GET` | `/auth/callback` | Handle OAuth callback and set session |
 | `GET` | `/auth/me` | Get current user profile |
 | `POST` | `/auth/logout` | Clear session cookie |
-| `POST` | `/github/sync` | Sync user's public GitHub repositories |
+| `POST` | `/github/sync` | Sync up to 100 owned, non-fork repositories |
 | `GET` | `/github/repos` | List cached repositories |
 | `POST` | `/resume/upload` | Upload a PDF resume |
 | `POST` | `/resume/key` | Save an encrypted OpenRouter API key |
@@ -51,4 +51,4 @@ This API uses GitHub OAuth with session cookies. All endpoints except `GET /auth
 
 ## SSE Streaming Skill Chain
 
-The generation pipeline runs three LLM skills plus a deterministic ATS loop through the orchestrator. The frontend connects to the SSE stream at `GET /generate/{id}/stream` after creating a generation. The stream emits typed events for each step: `step-start`, `step-done`, `warning`, `ats_evaluation`, `ats_loop`, `ats_stagnation`, `output`, `done`, and `error`. The three LLM steps are: JD Parser (extracts requirements from the job description), Project Matcher (ranks GitHub repos against those requirements), and Resume Writer (rewrites skills and projects). The ATS stage scores the result with `ATS()` and retries until `threshold_met`, `stagnation`, or `max_iterations`, or finishes as `single_pass` when no threshold is set.
+The frontend connects to `GET /generate/{id}/stream` after creating a generation. The stream reports parsing, repository matching, section writing, and deterministic ATS evaluation. It emits `step-start`, `step-done`, `warning`, `ats_evaluation`, `ats_loop`, `ats_stagnation`, `output`, `done`, and `error` events. The `output` event contains raw resume text; `done` contains JSON. Retries finish on `threshold_met`, `stagnation`, or `max_iterations`, or as `single_pass` when no threshold is set.

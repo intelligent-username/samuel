@@ -6,14 +6,14 @@ Endpoints for synchronizing and listing cached GitHub repositories. All endpoint
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `POST` | `/github/sync` | Fetch and cache the user's public GitHub repositories |
+| `POST` | `/github/sync` | Fetch and cache the user's owned GitHub repositories |
 | `GET` | `/github/repos` | List all cached repositories |
 
 ## Sync Repositories
 
 `POST /github/sync`
 
-Fetches the authenticated user's public GitHub repositories via the GitHub GraphQL API and caches them in the database. Existing repositories are updated. New repositories are inserted. The response includes the number of synced repositories and the user's avatar URL.
+Fetches up to 100 owned, non-fork repositories via the GitHub GraphQL API, ordered by most recent push. The query has no explicit privacy filter. Existing repositories are updated and new repositories are inserted; repositories absent from the response are not removed. The response includes the number of synced repositories and the user's avatar URL.
 
 ### Response
 
@@ -40,7 +40,7 @@ GitHub API request failed.
 
 ```json
 {
-  "detail": "GitHub sync failed: ..."
+  "detail": "GitHub sync failed"
 }
 ```
 
@@ -103,4 +103,4 @@ curl -X GET "http://localhost:8000/github/repos" \
 
 ## Notes
 
-The sync endpoint uses the GitHub GraphQL API (`fetch_user_repos`) to gather repository names, descriptions, README content, star counts, languages, and topics in a single query. The auth flow uses GitHub REST endpoints (`/user`, `/login/oauth/access_token`), which is the only exception to the GraphQL requirement.
+The sync endpoint uses one GitHub GraphQL query to gather repository metadata, README content, up to 10 languages by size, and up to 10 GitHub topics. The cached topics may also include `pyproject-toml`, `cargo-toml`, and `package-json` tags when those manifest files exist. Language values are byte counts. Generation excludes cached private repositories and selects up to 30 others by descending stars. Sync can also return 404 `User not found` or 500 `Failed to decrypt stored credentials`. The auth flow uses GitHub REST endpoints (`/user`, `/login/oauth/access_token`), which is the only exception to the GraphQL requirement.

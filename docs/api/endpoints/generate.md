@@ -9,7 +9,7 @@ Endpoints for creating resume generations and streaming results. All endpoints r
 | `POST` | `/generate/` | Start a new resume generation |
 | `GET` | `/generate/{id}/stream` | SSE stream with real-time generation progress |
 | `POST` | `/generate/{id}/stop` | Stop a running generation |
-| `POST` | `/generate/{id}/retry` | Reset a failed generation to pending |
+| `POST` | `/generate/{id}/retry` | Reset a generation to pending |
 | `GET` | `/generate/{id}/preview-html` | Preview the rewritten resume as styled HTML |
 | `GET` | `/generate/{id}/download` | Download the rewritten resume as a PDF |
 
@@ -31,10 +31,10 @@ Creates a new generation record in `pending` status and returns its ID. The fron
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `resume_id` | UUID | Yes | ID of an uploaded resume (must belong to the user) |
-| `job_description` | string | Yes | Target job description text, 10-24000 chars |
-| `ats_threshold` | int or null | No | ATS target 0-100. Set `0` explicitly for a single pass |
-| `ats_max_iterations` | int or null | No | Maximum attempts, 5-7, including the first attempt |
+| `resume_id` | UUID | Yes | Owned uploaded resume ID or previous generation ID; the latter resolves to its original resume |
+| `job_description` | string | Yes | 10-24000 characters before trimming; at least 10 after trimming |
+| `ats_threshold` | int or null | No | ATS target 0-100. Omitted, null or `0` selects a single pass |
+| `ats_max_iterations` | int or null | No | Maximum attempts, 5-7, including the first; defaults to configured value (6 by default) |
 
 ### Response
 
@@ -65,7 +65,7 @@ OpenRouter API key is not set.
 
 #### 404 Not Found
 
-Resume not found or belongs to another user.
+Resume not found or belongs to another user. A missing user also returns `404` with `User not found`.
 
 ```json
 {
@@ -80,6 +80,8 @@ Resume not found or belongs to another user.
   "detail": "Not authenticated"
 }
 ```
+
+Invalid request fields return `422 Unprocessable Entity`.
 
 ### Example
 
@@ -100,7 +102,7 @@ curl -X POST "http://localhost:8000/generate/" \
 
 Returns a Server-Sent Events (SSE) stream for an authenticated owner. Missing sessions receive `401`; absent or non-owned generations receive `404`. Live streams emit progress events, while completed generations replay cached step summaries and results.
 
-Completed generations with rewritten text replay first. Otherwise, an active generation or a non-pending state returns `409`. The conflict guard is process-local; an overlapping stream can also close before emitting events.
+Completed generations with rewritten text replay first. Otherwise, an active generation or a non-pending state returns `409`. The conflict guard is process-local; an overlapping stream can also close before emitting events. A missing user returns `404`, a missing OpenRouter key returns `400`, and key decryption failure returns `500`.
 
 On a stream interruption, the frontend checks `GET /history/{id}` with backoff while the generation is pending or running. Completed results can be replayed. Restart failed or incomplete results explicitly with `POST /generate/{id}/retry` before reconnecting.
 
@@ -116,14 +118,14 @@ The pipeline parses the JD, ranks verified synced repositories, rewrites support
 
 | Event | Payload | Description |
 | :--- | :--- | :--- |
-| `step-start` | `{"step": "jd_parser"}` | A pipeline step has begun |
-| `step-done` | `{"step": "jd_parser"}` | A pipeline step has completed |
+| `step-start` | `{"step": "jd_parser", "message": "Analyzing job description requirements..."}` | A pipeline step has begun |
+| `step-done` | `{"step": "jd_parser", "summary": "Identified 5 key skills/requirements"}` | A pipeline step has completed |
 | `warning` | `{"message": "..."}` | No editable headings detected; only supported sections can be added |
 | `ats_evaluation` | `{"score": 82, "threshold": 80, "will_retry": false, "iteration": 1}` | Deterministic ATS score for one iteration |
 | `ats_loop` | `{"iteration": 2, "score": 78, "threshold": 80}` | Retry iteration started because score is below threshold |
-| `ats_stagnation` | `{"window": 3, "min_gain": 0.03, "scores_slice": [...]}` | Loop stopped early because scores stopped improving |
-| `output` | rewritten resume text | Final rewritten resume text |
-| `done` | `{"generation_id": "...", "ats_score": 85, "ats_scores": [...], "exit_reason": "...", "iterations": [...]}` | Pipeline completed. `exit_reason` is one of `single_pass`, `threshold_met`, `stagnation`, `max_iterations` |
+| `ats_stagnation` | `{"window": 3, "min_gain": 0.03, "scores_slice": [70, 70, 70, 70]}` | Loop stopped early because scores stopped improving |
+| `output` | rewritten resume text | Plain text, not JSON |
+| `done` | `{"generation_id": "...", "ats_score": 85, "ats_scores": [85], "exit_reason": "threshold_met", "iterations": [{"iteration": 1, "score": 85}], "rewritten_resume": "...", "pdf_url": "..."}` | JSON completion payload; cached legacy history fields may be null |
 | `error` | `{"message": "..."}` | An error occurred during generation |
 
 `exit_reason` values: `single_pass` for a single pass, `threshold_met` when score reaches threshold, `stagnation` when early break triggers, `max_iterations` when the loop hits `ats_max_iterations` (5-7 attempts, including the first).
@@ -156,14 +158,14 @@ event: output
 data: Selected resume text
 
 event: done
-data: {"generation_id": "660e8400-e29b-41d4-a716-446655440001", "ats_score": 85, "ats_scores": [85], "iterations": [{"iteration": 1, "score": 85}], "exit_reason": "threshold_met"}
+data: {"generation_id": "660e8400-e29b-41d4-a716-446655440001", "ats_score": 85, "ats_scores": [85], "iterations": [{"iteration": 1, "score": 85}], "exit_reason": "threshold_met", "rewritten_resume": "Selected resume text", "pdf_url": "/generate/660e8400-e29b-41d4-a716-446655440001/download"}
 ```
 
 ## Stop Generation
 
 `POST /generate/{generation_id}/stop`
 
-Stops a running generation, cancels the active task, and marks the record as failed.
+Marks an owned generation as failed and cancels its active task if present. Returns the generation record; missing authentication returns `401`, and an absent or non-owned generation returns `404`.
 
 ```bash
 curl -X POST "http://localhost:8000/generate/660e8400-e29b-41d4-a716-446655440001/stop" \
@@ -174,7 +176,7 @@ curl -X POST "http://localhost:8000/generate/660e8400-e29b-41d4-a716-44665544000
 
 `POST /generate/{generation_id}/retry`
 
-Resets a failed generation to `pending` so it can run again. Clears rewritten text, ATS report, and completion time.
+Resets an owned generation to `pending`, regardless of its current status, and cancels an active task if present. Clears rewritten text, ATS report, and completion time. Returns the generation record; missing authentication returns `401`, and an absent or non-owned generation returns `404`.
 
 ```bash
 curl -X POST "http://localhost:8000/generate/660e8400-e29b-41d4-a716-446655440001/retry" \
@@ -185,7 +187,7 @@ curl -X POST "http://localhost:8000/generate/660e8400-e29b-41d4-a716-44665544000
 
 `GET /generate/{generation_id}/preview-html`
 
-Returns styled HTML of the selected rewritten resume for the in-app previewer. The generation must be completed and have rewritten text.
+Returns styled HTML of the selected rewritten resume. The in-app PDF Stream and Paper Sheet views use the PDF instead. The generation must be completed and have rewritten text.
 
 - `401`: no authenticated session.
 - `404`: generation absent or not owned by the user.
@@ -220,7 +222,7 @@ No authenticated session.
 
 #### 400 Bad Request
 
-Generation is not completed or no rewritten text is available.
+Generation is not completed or no rewritten text is available. The latter returns `No rewritten resume available`.
 
 ```json
 {

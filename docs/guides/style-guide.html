@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
 <style>
-/* ─── Design Tokens (verbatim from globals.css) ─────────────── */
+/* ─── Selected design tokens from app/css/tokens.css ─────────── */
 :root {
   --color-background: #070709;
   --color-foreground: #f4f4f5;
@@ -47,7 +47,7 @@ a:hover { filter: brightness(1.2); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 4px; }
 
-/* ─── Components (verbatim patterns) ────────────────────────── */
+/* ─── Component demonstrations ─────────────────────────────── */
 .nm-card {
   background: var(--color-card);
   border-radius: 12px;
@@ -273,7 +273,7 @@ footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--colo
   <header class="hero">
     <p class="section-tag">Samuel · Design System</p>
     <h1>Style Guide</h1>
-    <p class="text-muted">Dark-only. Flat neumorphic. Two brand hues. This page is rendered entirely with the project's own tokens — everything you see is the theme, demonstrated live. Sections 01–09 cover the token layer (<span class="font-mono" style="font-size:.8rem">globals.css</span>); sections 10–14 document how the app's pages actually use it.</p>
+    <p class="text-muted">Dark-only. Flat neumorphic. Two brand hues. This page demonstrates selected theme patterns. Sections 01–09 cover the design layer imported by <span class="font-mono" style="font-size:.8rem">globals.css</span>; sections 10–14 describe app usage.</p>
   </header>
 
   <!-- Philosophy -->
@@ -295,7 +295,7 @@ footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--colo
       <div class="swatch"><div class="chip-color" style="background:#006699"></div><div class="chip-meta"><strong>--color-primary</strong>#006699<br>deep blue · actions, links, focus</div></div>
       <div class="swatch"><div class="chip-color" style="background:#FC6A03"></div><div class="chip-meta"><strong>--color-accent</strong>#FC6A03<br>orange · highlight actions</div></div>
       <div class="swatch"><div class="chip-color" style="background:#991b1b"></div><div class="chip-meta"><strong>--color-destructive</strong>#991b1b<br>errors, destructive intent</div></div>
-      <div class="swatch"><div class="chip-color" style="background:#1a9e6e"></div><div class="chip-meta"><strong>success (literal)</strong>#1a9e6e<br>step-done icons only</div></div>
+      <div class="swatch"><div class="chip-color" style="background:#1a9e6e"></div><div class="chip-meta"><strong>--color-success</strong>#1a9e6e<br>success states</div></div>
     </div>
 
     <div class="swatch-grid">
@@ -389,7 +389,7 @@ footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--colo
     </div>
 
     <div class="nm-inset" style="padding:1rem;margin-bottom:1rem">
-      <p class="text-muted" style="margin-bottom:.75rem">Step indicators</p>
+      <p class="text-muted" style="margin-bottom:.75rem">Step indicator demonstration; results use GenerationProgressCard</p>
       <div class="step-item">
         <div class="step-icon done">✓</div>
         <div><b style="font-weight:600;font-size:.875rem">JD Parser</b><br><span class="text-muted">Requirements extracted</span></div>
@@ -424,7 +424,7 @@ footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--colo
       <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Opacity reveal</b> — destructive/signout controls are invisible until their parent is hovered (<span class="font-mono" style="font-size:.78rem">opacity 0 → 1, 0.15–0.2s</span>).</li>
       <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Dim-until-hover</b> — long lists sit at <span class="font-mono" style="font-size:.78rem">opacity 0.72 → 1</span> on hover/focus-within.</li>
       <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Active step</b> — pulsing primary border, <span class="font-mono" style="font-size:.78rem">pulse 1.4s infinite</span>. Spinner rotates at 0.7s linear.</li>
-      <li style="padding:.45rem 0"><b style="color:var(--color-foreground);font-weight:500">Focus ring</b> — <span class="font-mono" style="font-size:.78rem">outline: 2px solid primary; outline-offset: 2px</span>. Never removed.</li>
+      <li style="padding:.45rem 0"><b style="color:var(--color-foreground);font-weight:500">Focus ring</b> — <span class="font-mono" style="font-size:.78rem">outline: 2px solid primary; outline-offset: 2px</span>. Some controls override the outline.</li>
     </ul>
   </section>
 
@@ -432,7 +432,7 @@ footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--colo
   <section class="section nm-card">
     <p class="section-tag">08</p>
     <h2>Layout</h2>
-    <p>Sidebar + main shell. Sidebar is <span class="font-mono" style="font-size:.78rem">fixed 330px at ≥1280px</span>, <span class="font-mono" style="font-size:.78rem">sticky ~320px at ≥960px</span>, stacked above main below that. Main content caps at <span class="font-mono" style="font-size:.78rem">960px</span>; generic container at <span class="font-mono" style="font-size:.78rem">1024px</span> with 1.5rem inline padding.</p>
+    <p>Dashboard sidebar + main shell. Sidebar is <span class="font-mono" style="font-size:.78rem">fixed 330px at ≥1280px</span>, <span class="font-mono" style="font-size:.78rem">sticky ~320px at ≥960px</span>, stacked above main below that. Main content caps at <span class="font-mono" style="font-size:.78rem">960px below 1280px; wide layouts use viewport width minus 330px</span>; generic container at <span class="font-mono" style="font-size:.78rem">1024px</span> with 1.5rem inline padding.</p>
   </section>
 
   <!-- Do's & Don'ts -->
@@ -443,7 +443,7 @@ footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--colo
       <div class="nm-card-sm">
         <p style="font-weight:600;margin-bottom:.5rem;color:#1a9e6e">Do</p>
         <ul class="do-list">
-          <li><b>Reuse existing tokens</b> — every color, radius, shadow already exists in globals.css.</li>
+          <li><b>Reuse existing tokens</b> — use the theme and component styles imported by globals.css.</li>
           <li><b>Stay flat</b> — borders + flat shadows only.</li>
           <li><b>Use accent orange sparingly</b> — one highlight action per view.</li>
           <li><b>Keep transitions short</b> — 0.15–0.2s ease, nothing springy.</li>
@@ -467,50 +467,46 @@ footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--colo
   <section class="section">
     <p class="section-tag">10</p>
     <h2>Page-Level Composition Patterns</h2>
-    <p>Four page archetypes exist. All share the same header rhythm: an 800-weight h1 (2.5rem on dashboard/history, smaller elsewhere), a centered <span class="font-mono" style="font-size:.78rem">.text-muted</span> subtitle, then a 3rem gap before content.</p>
+    <p>Four page archetypes use distinct headers. DashboardHeader uses a 2.5rem, 600-weight title and a <span class="font-mono" style="font-size:.78rem">.text-muted</span> subtitle, followed by a 3rem gap.</p>
 
     <div class="nm-card" style="margin-bottom:1rem">
       <p style="font-weight:600;font-size:.9rem;margin-bottom:.35rem">Login — <span class="font-mono" style="font-size:.72rem">app/page.tsx</span></p>
-      <p class="text-muted" style="margin-bottom:.75rem">Full-viewport centered column, max-width 480px. Logo tile (72px, primary bg, 12px radius) → title → muted blurb → login card → feature chips.</p>
+      <p class="text-muted" style="margin-bottom:.75rem">Full-viewport centered column, max-width 480px. 380px-high Borromean3DViewer → 5.1rem, 700-weight title → muted blurb → login card → feature chips.</p>
       <div class="pattern-block">&lt;main&gt; flex center, min-height 100vh
   &lt;div&gt; max-width 480px, text-center
-    [logo tile]  [h1 "Samuel"]  [.text-muted tagline]
+    [Borromean3DViewer]  [h1 "Samuel"]  [.text-muted tagline]
     .nm-card  padding 2rem   ← sign-in card, one btn-primary btn-lg
     [chip row]  gap .5rem, centered, wrapped</div>
-      <p class="text-muted">Session check first: while <span class="font-mono" style="font-size:.72rem">checking</span>, the whole page renders as a single <span class="font-mono" style="font-size:.72rem">spinner-lg</span>.</p>
+      <p class="text-muted">Session check first: while <span class="font-mono" style="font-size:.72rem">checking</span>, the page centers a <span class="font-mono" style="font-size:.72rem">BorromeanLoader</span>.</p>
     </div>
 
     <div class="nm-card" style="margin-bottom:1rem">
       <p style="font-weight:600;font-size:.9rem;margin-bottom:.35rem">Dashboard / History — sidebar shell</p>
-      <p class="text-muted" style="margin-bottom:.75rem">Both use <span class="font-mono" style="font-size:.72rem">.page-shell</span> + <span class="font-mono" style="font-size:.72rem">.sidebar-layout</span> + <span class="font-mono" style="font-size:.72rem">.main-layout</span> (layout classes from globals.css; see §08 for the responsive behavior). The sidebar ends with a pinned footer row separated by a top border: brand wordmark left, nav link right.</p>
+      <p class="text-muted" style="margin-bottom:.75rem">Dashboard uses <span class="font-mono" style="font-size:.72rem">.page-shell</span> + <span class="font-mono" style="font-size:.72rem">.sidebar-layout</span> + <span class="font-mono" style="font-size:.72rem">.main-layout</span> from dashboard.css; see §08. The sidebar ends with a footer row.</p>
       <div class="pattern-block">.page-shell
   aside.sidebar-layout        ← Section cards + margin-top:auto footer
     .nm-card  "GitHub Repositories"  (+ username-tag in header)
     .nm-card  "OpenRouter API Key"
     [footer row]  border-top · Samuel ⇄ History/Dashboard link
-  div.main-layout             ← max-width 960px, centered, align-items:center
-    h1 800 weight, centered   ← e.g. "Samuel: Your Resume Tailor"
+  div.main-layout             ← responsive width, align-items:center
+    h1 600 weight, centered   ← e.g. "Samuel: Your Resume Tailor"
     p.text-muted centered     ← 3rem bottom margin
     .dashboard-grid           ← 1fr 1fr ≥768px, gap 2rem
       Section "Job Description"     |  Section "Resume (PDF)" + generate CTA</div>
-      <p class="text-muted">History mirrors this exactly with "Workspace Status" in the sidebar and a single-column list (max-width 720px) of clickable <span class="font-mono" style="font-size:.72rem">.nm-card</span> rows in main.</p>
+      <p class="text-muted">History is standalone at /history, with an 860px main column and <span class="font-mono" style="font-size:.72rem">HistoryList</span>. The dashboard/history route redirects there.</p>
     </div>
 
     <div class="nm-card">
       <p style="font-weight:600;font-size:.9rem;margin-bottom:.35rem">Results — <span class="font-mono" style="font-size:.72rem">app/dashboard/results/[id]/page.tsx</span></p>
-      <p class="text-muted" style="margin-bottom:.75rem">No sidebar. A fixed right-hand timeline panel overlays the page while generating; main content is a centered 760px column that pads right by panel width and animates it away on collapse.</p>
-      <div class="pattern-block">[fixed panel] width 220px, right edge, .color-card bg, border-left
-  header: uppercase status label ("Generating"/"Complete"/"Error") + ✕
-  ProgressBar: 2px track (--color-border), primary fill, width % of done steps
-  vertical timeline: 8px StepDot + 1px connector per step
-  [connection error footer]: destructive text + full-width Retry btn
+      <p class="text-muted" style="margin-bottom:.75rem">Results use a responsive main column and drawers, with layout rules in results.css. Stream status checks use backoff; failed generation offers retry.</p>
+      <div class="pattern-block">useGenerationStream → GenerationProgressCard while working
+  connection loss → status check with backoff
+  generation error → Retry
 
-main column, max-width 760px, padding-right adjusts when panel visible
-  h1 state headline  →  .text-muted subline  →  content cards:
-    {!done}  nm-card "Working…" + spinner-sm
-    {done}   nm-card ATS score (2.25rem/800, color-coded)
-             nm-card rewritten resume in &lt;pre&gt;
-             action row: View History (.btn-sm) + ghost back button</div>
+ results main column → ResumePreviewer
+  PDF Stream and Paper Sheet both display the PDF
+  PDF fetch failure → resume text fallback
+  ResultsActionBar → ATS details modal, JD and history drawers</div>
     </div>
   </section>
 
@@ -520,17 +516,17 @@ main column, max-width 760px, padding-right adjusts when panel visible
     <h2>Styling Approach (No Tailwind Runtime)</h2>
     <p>Despite Tailwind appearing in project docs, the frontend has <b style="color:var(--color-foreground)">no Tailwind dependency or config file</b>. There is no <span class="font-mono" style="font-size:.78rem">tailwind.config.*</span>; PostCSS exists only transitively via Next.js. Styling is two mechanisms only:</p>
     <ul style="list-style:none;color:var(--color-muted-fg);font-size:.875rem;margin-bottom:.75rem">
-      <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Custom classes from globals.css</b> — <span class="font-mono" style="font-size:.78rem">.btn .btn-* .input .textarea .select .chip .step-item .step-icon .spinner .text-muted .text-xs .text-sm .font-mono .nm-card .nm-card-sm .nm-inset</span>, plus layout classes (<span class="font-mono" style="font-size:.78rem">.page-shell .sidebar-layout .main-layout .dashboard-grid .container .custom-scrollbar .markdown-body .username-container</span>). These are the component vocabulary — always prefer them.</li>
-      <li style="padding:.45rem 0"><b style="color:var(--color-foreground);font-weight:500">Inline <span style="font-family:'Fira Code',monospace;font-size:.78rem">style={}</span> props</b> — used for everything page-specific: layout tweaks, gaps, font sizes, hover handlers (<span class="font-mono" style="font-size:.78rem">onMouseEnter</span> border/background swaps). One-off values reference tokens via <span class="font-mono" style="font-size:.78rem">var(--color-*)</span>, never raw hex.</li>
+      <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Custom classes imported by globals.css</b> — <span class="font-mono" style="font-size:.78rem">.btn .btn-* .input .textarea .select .chip .step-item .step-icon .spinner .text-muted .text-xs .text-sm .font-mono .nm-card .nm-card-sm .nm-inset</span>, plus layout classes (<span class="font-mono" style="font-size:.78rem">.page-shell .sidebar-layout .main-layout .dashboard-grid .container .custom-scrollbar .markdown-body .username-container</span>). These are the component vocabulary — always prefer them.</li>
+      <li style="padding:.45rem 0"><b style="color:var(--color-foreground);font-weight:500">Inline <span style="font-family:'Fira Code',monospace;font-size:.78rem">style={}</span> props</b> — also used for page-specific layout, gaps and font sizes, alongside modular CSS. Components may use handlers such as <span class="font-mono" style="font-size:.78rem">onMouseEnter</span>. Prefer <span class="font-mono" style="font-size:.78rem">var(--color-*)</span> for theme colors.</li>
     </ul>
-    <p><b style="color:var(--color-foreground)">Convention:</b> if a pattern repeats across pages, it lives (or should be treated as living) in globals.css. Inline styles are for positioning and micro-adjustments around those classes — not for re-specifying colors, radii, or shadows.</p>
+    <p><b style="color:var(--color-foreground)">Convention:</b> shared patterns belong in the stylesheets imported by globals.css. Inline styles are for positioning and micro-adjustments around those classes — not for re-specifying colors, radii, or shadows.</p>
   </section>
 
   <!-- State & feedback -->
   <section class="section">
     <p class="section-tag">12</p>
     <h2>State &amp; Feedback Patterns</h2>
-    <p>As implemented across pages. Status colors are strict: pending = <span class="font-mono" style="font-size:.74rem">muted-fg/border</span>, running = <span class="font-mono" style="font-size:.74rem">primary</span>, success = <span class="font-mono" style="font-size:.74rem">#1a9e6e</span> (literal green), error = <span class="font-mono" style="font-size:.74rem">destructive</span>.</p>
+    <p>As implemented across pages. Status colors are strict: pending = <span class="font-mono" style="font-size:.74rem">muted-fg/border</span>, running = <span class="font-mono" style="font-size:.74rem">primary</span>, success = <span class="font-mono" style="font-size:.74rem">--color-success</span> (green), error = <span class="font-mono" style="font-size:.74rem">destructive</span>.</p>
     <div class="nm-card">
       <div class="state-row">
         <span class="state-label">Async buttons</span>
@@ -538,15 +534,15 @@ main column, max-width 760px, padding-right adjusts when panel visible
       </div>
       <div class="state-row">
         <span class="state-label">Route-level loading</span>
-        <span class="state-desc">Whole viewport centers a <span class="font-mono" style="font-size:.72rem">spinner-lg</span> (login check, dashboard auth gate, history fetch). Optionally with "Loading…" beneath.</span>
+        <span class="state-desc">Login and auth gates center a <span class="font-mono" style="font-size:.72rem">BorromeanLoader</span>; history fetch shows the loader above its content.</span>
       </div>
       <div class="state-row">
         <span class="state-label">SSE step timeline</span>
-        <span class="state-desc">Two renderings exist: card-style <span class="font-mono" style="font-size:.72rem">.step-item/.step-icon</span> (pending ✓/number/! states) and the results-page dot timeline (§10). Both map to the same four statuses driven by <span class="font-mono" style="font-size:.72rem">step-start / step-done / step-error / done</span> events.</span>
+        <span class="state-desc">The guide demonstrates <span class="font-mono" style="font-size:.72rem">.step-item/.step-icon</span>; results use GenerationProgressCard (§10). Live progress uses <span class="font-mono" style="font-size:.72rem">step-start / step-done / done</span> events; the backend does not emit live step-error events.</span>
       </div>
       <div class="state-row">
         <span class="state-label">Flash messages</span>
-        <span class="state-desc">Dashboard-only inline banner: <span class="font-mono" style="font-size:.72rem">.nm-card</span>-styled box, text colored by type (info = muted-fg, success = #1a9e6e, error = destructive). No toasts anywhere.</span>
+        <span class="state-desc">Dashboard feedback uses <span class="font-mono" style="font-size:.72rem">StatusPopover</span>, with colors based on message type.</span>
       </div>
       <div class="state-row">
         <span class="state-label">Status chips</span>
@@ -558,11 +554,11 @@ main column, max-width 760px, padding-right adjusts when panel visible
       </div>
       <div class="state-row">
         <span class="state-label">Empty state</span>
-        <span class="state-desc">History with zero generations: centered .nm-card, large muted stroke-icon (envelope SVG), heading, muted copy, one accent CTA ("Start generating").</span>
+        <span class="state-desc">HistoryList displays an empty state when no generations are available.</span>
       </div>
       <div class="state-row">
         <span class="state-label">Connection loss</span>
-        <span class="state-desc">Results panel shows destructive "Connection lost." above a full-width default .btn Retry that resets steps and restarts the EventSource.</span>
+        <span class="state-desc">Results check generation status with backoff after connection loss. A generation error offers an explicit retry.</span>
       </div>
     </div>
   </section>
@@ -578,8 +574,8 @@ main column, max-width 760px, padding-right adjusts when panel visible
       <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Labels.</b> Section/card labels are small caps: 0.65–0.72rem, weight 600–700, uppercase, letter-spacing 0.05–0.08em, muted-fg.</li>
       <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Truncation.</b> Long strings (repo names, JD snippets, filenames) use ellipsis or line-clamp rather than wrapping.</li>
       <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Dates/times.</b> Rendered via <span class="font-mono" style="font-size:.78rem">toLocaleDateString/toLocaleString</span>, no custom formatting.</li>
-      <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Language colors.</b> The one sanctioned exception to "no new hues": GitHub's standard per-language hexes (<span class="font-mono" style="font-size:.76rem">LANG_COLORS</span> in dashboard page.tsx) power 4px language bars and 6–8px dots. Do not extend this exception to anything else.</li>
-      <li style="padding:.45rem 0"><b style="color:var(--color-foreground);font-weight:500">Markdown rendering.</b> READMEs render through ReactMarkdown into <span class="font-mono" style="font-size:.78rem">.markdown-body</span> (globals.css owns all its typography). Rewritten resumes display as plain pre-wrapped text instead.</li>
+      <li style="padding:.45rem 0;border-bottom:1px solid var(--color-border)"><b style="color:var(--color-foreground);font-weight:500">Language colors.</b> The one sanctioned exception to "no new hues": GitHub's standard per-language hexes (<span class="font-mono" style="font-size:.76rem">LANG_COLORS</span> in LangBar.tsx) power language bars and dots. Do not extend this exception to anything else.</li>
+      <li style="padding:.45rem 0"><b style="color:var(--color-foreground);font-weight:500">Markdown rendering.</b> READMEs render through ReactMarkdown into <span class="font-mono" style="font-size:.78rem">.markdown-body</span> (markdown.css owns its typography). Rewritten resumes display in a PDF viewer, with text fallback if PDF fetching fails.</li>
     </ul>
   </section>
 
@@ -590,17 +586,17 @@ main column, max-width 760px, padding-right adjusts when panel visible
     <div class="nm-card" style="overflow-x:auto">
       <table class="file-table">
         <tr><th>File</th><th>Owns</th></tr>
-        <tr><td><code>src/app/globals.css</code></td><td>The entire theme: tokens, dark values, resets, all custom classes, layout shells, markdown styles. Single source of truth.</td></tr>
+        <tr><td><code>src/app/globals.css</code></td><td>Imports modular CSS for tokens, base rules, shared classes, dashboard, results, editor and markdown styles.</td></tr>
         <tr><td><code>src/app/layout.tsx</code></td><td>Applies <code>class="dark"</code> to &lt;html&gt;, loads fonts via Google Fonts preconnect + globals import, sets metadata.</td></tr>
-        <tr><td><code>src/app/page.tsx</code></td><td>Login page: centered hero composition, spinner gate, GitHub OAuth button, feature chips.</td></tr>
-        <tr><td><code>src/app/dashboard/layout.tsx</code></td><td>Auth gate for /dashboard/*: spinner while checking session, redirect to / on failure.</td></tr>
-        <tr><td><code>src/app/dashboard/page.tsx</code></td><td>Sidebar shell usage, Section wrapper component (local), repo list + detail modal, language bar, flash messages, generate CTA. Defines LANG_COLORS.</td></tr>
-        <tr><td><code>src/app/dashboard/results/[id]/page.tsx</code></td><td>SSE consumption, StepDot/ProgressBar components (local), slide-in timeline panel, ATS score + resume preview cards.</td></tr>
-        <tr><td><code>src/app/dashboard/history/page.tsx</code></td><td>History list rows with status chips, workspace stats sidebar, empty state. Local STATUS_META color mapping.</td></tr>
-        <tr><td><code>src/app/auth/login|callback/</code></td><td>OAuth entry/callback routes (thin, token-exchange focused).</td></tr>
-        <tr><td><code>src/lib/api.ts</code></td><td>All backend calls incl. <code>createGenerationStream</code> (EventSource factory). No styling.</td></tr>
+        <tr><td><code>src/app/page.tsx</code></td><td>Login page: 3D hero, loader gate, GitHub OAuth button, feature chips.</td></tr>
+        <tr><td><code>src/app/dashboard/layout.tsx</code></td><td>Auth gate for /dashboard/*: loader while checking session, redirect to / on failure.</td></tr>
+        <tr><td><code>src/app/dashboard/page.tsx</code></td><td>Dashboard shell, repository and resume controls, status feedback and generate action. Language colors live in LangBar.tsx.</td></tr>
+        <tr><td><code>src/app/dashboard/results/[id]/page.tsx</code></td><td>Uses useGenerationStream, progress card, PDF preview, action bar, ATS modal and drawers.</td></tr>
+        <tr><td><code>src/app/dashboard/history/page.tsx</code></td><td>Redirects to /history. HistoryList and components/history/GenerationStatusChip.tsx render history and statuses.</td></tr>
+        <tr><td><code>src/app/auth/callback/</code></td><td>OAuth callback route.</td></tr>
+        <tr><td><code>src/lib/api.ts</code></td><td>Backend API helpers including <code>createGenerationStream</code> (EventSource factory); other calls also exist outside this module.</td></tr>
         <tr><td><code>src/lib/types.ts</code></td><td>TypeScript mirrors of backend schemas (Repository, Resume, Generation…). Data-display shapes derive from here.</td></tr>
-        <tr><td><code>src/components/</code></td><td>Does not exist. All components are defined locally within their page files.</td></tr>
+        <tr><td><code>src/components/</code></td><td>Shared components including dashboard, history, progress, preview and status feedback.</td></tr>
       </table>
     </div>
   </section>

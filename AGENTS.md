@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-**Samuel** is an LLM-based agentic resume rewriter. It reads a user's resume (PDF), fetches and caches their public GitHub repositories via GitHub's GraphQL API, matches repository details against a target Job Description using LLM-based ranking, rewrites the skills and projects sections of the resume to align with the JD, runs an ATS compatibility check, and streams progress live to the frontend using Server-Sent Events (SSE).
+**Samuel** is an LLM-based agentic resume rewriter. It reads a user's resume (PDF), fetches and caches GitHub repositories via GitHub's GraphQL API, ranks eligible public repositories against a target Job Description, rewrites supported skills and projects, runs an ATS compatibility check, and streams progress live to the frontend using Server-Sent Events (SSE).
 
 ---
 
 ## CRITICAL RULES
 
 ### Do NOT modify UI unless explicitly asked
-The frontend features a strict **Neumorphic design system** styled with CSS variables and Tailwind. Do not touch or modify components, typography, layout, themes, spacing, or neumorphic box-shadow structures unless explicitly requested. Refer to docs/guides/style-guide.html for the style guide.
+The frontend features a strict **Neumorphic design system** styled with CSS variables and stylesheets imported from `globals.css`. Do not touch or modify components, typography, layout, themes, spacing, or neumorphic box-shadow structures unless explicitly requested. Refer to docs/guides/style-guide.html for the style guide.
 
 ### Keep code minimalistic & clean
 Avoid unnecessary abstractions, defensive programming for impossible states, boilerplate, or over-engineering. Write minimal, direct code following existing patterns. Do not add comments unless the logic is genuinely non-obvious.
@@ -36,15 +36,15 @@ User (Browser)
   ↔ Next.js App (pnpm / App Router) [Port 3000]
   ↔ FastAPI Backend (Python 3.12 / uv) [Port 8000]
       ├── PostgreSQL 16 + pgvector Database
-      ├── OpenRouter API Client (LLM Client)
+      ├── LLM Client (optional Groq, OpenRouter fallback)
       └── SSE Streaming Response
 ```
 
 ### Stack Components
-- **Frontend:** Next.js 14+, TypeScript, Tailwind CSS, pnpm package manager.
-- **Backend:** FastAPI, Python 3.12, async SQLAlchemy (2.0+), Alembic, PyMuPDF (fitz) for PDF text extraction, WeasyPrint for server-side HTML-to-PDF rendering.
-- **Database:** PostgreSQL 16 with the `pgvector` extension for caching repository embeddings and user/resume state.
-- **LLMs:** Hosted models via OpenRouter (using custom-supplied keys).
+- **Frontend:** Next.js 14+, TypeScript, CSS stylesheets, pnpm package manager.
+- **Backend:** FastAPI, Python 3.12, async SQLAlchemy (2.0+), Alembic, PyMuPDF for PDF extraction and layout editing, and full-text PDF rendering.
+- **Database:** PostgreSQL 16 with pgvector; stores repository data and user/resume state.
+- **LLMs:** Optional Groq models are tried first, followed by OpenRouter. An OpenRouter key remains required.
 
 ---
 
@@ -55,27 +55,27 @@ User (Browser)
 | File / Directory | Purpose |
 | :--- | :--- |
 | `main.py` | FastAPI application entrypoint, CORS config, and startup/lifespan tasks (e.g., debug file cleanup). |
-| `config.py` | Environment variable definitions and secret key derivations. |
+| `config.py` | Application settings and environment variable definitions. |
 | `database.py` | SQLAlchemy async database engine and session manager. |
 | `models/` | SQLAlchemy ORM database models (`user.py`, `repository.py`, `resume.py`, `generation.py`). |
 | `schemas/` | Pydantic models for validation and request/response serialization. |
 | `routers/` | Endpoint definitions grouped by feature (`auth.py`, `github.py`, `resume.py`, `generate.py`, `history.py`). |
 | `services/` | Integration services: `auth.py`, `github_graphql.py`, `pdf_extractor.py`, `encryption.py` (Fernet). |
 | `skills/` | Individual sub-agent skills (prompts & runners). |
-| `orchestrator.py` | Master skill-chain orchestrator executing the 4 sub-agent steps. |
+| `orchestrator.py` | Orchestrates three LLM-backed steps and deterministic ATS scoring. |
 | `ats.py` | Canonical ATS import path (`from app.ats import ATS`). `services/ats.py` is implementation only. |
-| `utils/llm.py` | Low-level OpenRouter client supporting chat completions and text embeddings. |
+| `utils/llm.py` | Chat completion client using optional Groq and OpenRouter fallback. |
 
 ### Frontend (`frontend/src/`)
 
 | File / Directory | Purpose |
 | :--- | :--- |
-| `app/globals.css` | Neumorphic theme CSS variables, light/dark mode settings, and card shadow styles. |
-| `app/layout.tsx` | Root layout setting up font configurations and basic layout. |
+| `app/globals.css` | Imports the theme and component stylesheets under `app/css/`. |
+| `app/layout.tsx` | Root layout importing global styles and defining metadata. |
 | `app/page.tsx` | Login page directing users to GitHub OAuth. |
 | `app/dashboard/page.tsx` | Main user workspace: resume upload, JD paste, API key input, sync button. |
 | `app/dashboard/results/[id]/page.tsx` | SSE progress list and interactive preview of the rewritten resume. |
-| `app/dashboard/history/page.tsx` | Displays lists of past generations with redirection options. |
+| `app/dashboard/history/page.tsx` | Legacy redirect to the history page at `app/history/page.tsx`. |
 | `lib/api.ts` | Frontend wrapper for fetching FastAPI backend endpoints. |
 | `lib/types.ts` | Frontend TypeScript definitions mirroring backend Pydantic schemas. |
 
@@ -83,7 +83,7 @@ User (Browser)
 
 ## The Agentic Skill Chain
 
-The core pipeline is driven by the master `Orchestrator` (`backend/app/orchestrator.py`), which executes four sub-agent steps sequentially. It streams progress events via Server-Sent Events (SSE) and writes prompt/response debug logs to a configured directory.
+The `Orchestrator` (`backend/app/orchestrator.py`) streams three LLM-backed steps and deterministic ATS scoring via SSE. The writer may retry with ATS feedback; prompt and response debug dumps are not written.
 
 ```
 [Job Description Text]
@@ -95,21 +95,21 @@ The core pipeline is driven by the master `Orchestrator` (`backend/app/orchestra
   ▼
 [Step 2: Project Matcher] (project_matcher.md + project_matcher.py)
   │  ├── Role: Technical Matcher
-  │  └── Output: List of GitHub repos ranked with relevance scores and match reasoning
+  │  └── Output: Ranked repositories with verified source facts and relevance scores
   ▼
-[Step 3: Resume Writer] (resume_writer.md + resume_writer.py)
+[Step 3: Resume Writer] (resume_writer.md + projects_writer.md + resume_writer.py)
   │  ├── Role: Senior Resume Writer
-  │  └── Output: Rewritten resume text (updating ONLY the skills and projects sections)
+  │  └── Output: Evidence-backed Skills and Projects section bodies
   ▼
-[Step 4: ATS Checker] (ats_checker.md + ats_checker.py)
-     ├── Role: ATS Optimizer
-     └── Output: `ATSReport` containing compatibility score (0-100), warnings, and improvements
+[Step 4: ATS Checker] (app.ats / services/ats.py)
+     ├── Role: Deterministic match estimate
+     └── Output: Score and report; the best valid attempt is selected
 ```
 
 ### Skill Prompt & Runner Conventions
-Each skill consists of two companion files in `backend/app/skills/`:
-1. **A Prompt Template (`.md`):** Uses clear role-play instructions, explicit DOs/DON'Ts lists, structured JSON schemas, and `{{PLACEHOLDERS}}`.
-2. **A Runner Class (`.py`):** Loads the markdown template, replaces placeholders, makes an async call to `LLMClient`, parses/validates the response using Pydantic, and saves local debug JSON dumps.
+The LLM-backed skills use prompt templates and runners in `backend/app/skills/`:
+1. **A Prompt Template (`.md`):** Describes the task, input placeholders, and output constraints or JSON schema.
+2. **A Runner Class (`.py`):** Loads templates, calls `LLMClient`, and validates or handles responses. The writer uses separate Skills and Projects templates.
 
 ---
 
@@ -137,37 +137,38 @@ sequenceDiagram
     actor User
     participant Frontend
     participant Backend
-    participant LLM as OpenRouter
-    database DB as PostgreSQL
+    participant LLM as Groq or OpenRouter
+    participant DB as PostgreSQL
 
-    User->>Frontend: Click "Generate Resume"
-    Frontend->>Backend: POST /generate/ (JD + Resume ID)
+    User->>Frontend: Click "Generate Rewritten Resume"
+    Frontend->>Backend: POST /generate/ (resume_id, job_description, ats_threshold)
     Backend->>DB: Create Generation record (pending)
-    Backend->>Frontend: Return generation_id
+    Backend->>Frontend: Return pending GenerationResponse with id
     Frontend->>Backend: Connect to GET /generate/{id}/stream
     Note over Backend: Starts Async Generator for SSE
+    Backend->>DB: Load context and cached user repos
     
-    Backend->>Frontend: Event: step-start {"step": "jd_parser"}
+    Backend->>Frontend: Event: step-start {"step": "jd_parser", "message": "..."}
     Backend->>LLM: Parse JD text
     LLM-->>Backend: Return JDRequirements JSON
-    Backend->>Frontend: Event: step-done {"step": "jd_parser"}
+    Backend->>Frontend: Event: step-done {"step": "jd_parser", "summary": "..."}
 
-    Backend->>Frontend: Event: step-start {"step": "project_matcher"}
-    Backend->>DB: Fetch cached user repos
+    Backend->>Frontend: Event: step-start {"step": "project_matcher", "message": "..."}
     Backend->>LLM: Rank repos against requirements
     LLM-->>Backend: Return ranked repos JSON
-    Backend->>Frontend: Event: step-done {"step": "project_matcher"}
+    Backend->>Frontend: Event: step-done {"step": "project_matcher", "summary": "..."}
 
-    Backend->>Frontend: Event: step-start {"step": "resume_writer"}
-    Backend->>LLM: Rewrite skills & projects
-    LLM-->>Backend: Return rewritten text
-    Backend->>Frontend: Event: step-done {"step": "resume_writer"}
+    Backend->>Frontend: Event: step-start {"step": "resume_writer", "message": "..."}
+    Backend->>LLM: Rewrite supported skills and projects separately
+    LLM-->>Backend: Return section drafts
+    Backend->>Frontend: Event: step-done {"step": "resume_writer", "summary": "..."}
 
-    Backend->>Frontend: Event: step-start {"step": "ats_checker"}
-    Backend->>LLM: Evaluate ATS score & issues
-    LLM-->>Backend: Return ATSReport JSON
-    Backend->>Frontend: Event: step-done {"step": "ats_checker"}
+    Backend->>Frontend: Event: step-start {"step": "ats_checker", "message": "..."}
+    Note over Backend: Score deterministically and retry when applicable
+    Backend->>Frontend: Event: step-done {"step": "ats_checker", "summary": "..."}
+    Backend->>Frontend: Event: ats_evaluation {"score": 85, "threshold": 80, "will_retry": false, "iteration": 1}
 
     Backend->>DB: Update Generation (completed, save final data)
-    Backend->>Frontend: Event: done {"generation_id": "...", "ats_score": 85}
+    Backend->>Frontend: Event: output (plain selected resume text)
+    Backend->>Frontend: Event: done {"generation_id": "...", "ats_score": 85, "ats_scores": [85], "exit_reason": "threshold_met", "iterations": [{"iteration": 1, "score": 85}], "rewritten_resume": "...", "pdf_url": "..."}
 ```

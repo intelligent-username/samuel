@@ -15,7 +15,7 @@ Endpoints for GitHub OAuth login, session management, and logout.
 
 `GET /auth/login`
 
-Initiates GitHub OAuth by returning a URL to redirect the user to. Sets an `oauth_state` cookie for CSRF protection.
+Initiates GitHub OAuth by returning a URL to redirect the user to. Sets an HTTP-only, `SameSite=Lax` `oauth_state` cookie for 10 minutes. This cookie does not use the `SECURE_COOKIE` setting.
 
 ### Response
 
@@ -23,21 +23,21 @@ Initiates GitHub OAuth by returning a URL to redirect the user to. Sets an `oaut
 
 ```json
 {
-  "authorization_url": "https://github.com/login/oauth/authorize?client_id=...&redirect_uri=http://localhost:3000/auth/callback&scope=read:user+public_repo&state=..."
+  "authorization_url": "https://github.com/login/oauth/authorize?client_id=...&redirect_uri=http://localhost:3000/auth/callback&scope=read:user public_repo&state=..."
 }
 ```
 
 ### Example
 
 ```bash
-curl -X GET "http://localhost:8000/auth/login"
+curl -c cookies.txt -X GET "http://localhost:8000/auth/login"
 ```
 
 ## Handle OAuth Callback
 
 `GET /auth/callback`
 
-Completes the OAuth flow. Validates the state parameter, exchanges the code for a GitHub access token, fetches the user profile, upserts a database record, and sets a `session` cookie.
+Completes the OAuth flow. Validates the state against the cookie from the same login request, exchanges the code, fetches the profile, upserts the user, and sets a signed seven-day session cookie. The frontend forwards both parameters with credentials; missing parameters redirect it to login.
 
 ### Query Parameters
 
@@ -64,26 +64,27 @@ Completes the OAuth flow. Validates the state parameter, exchanges the code for 
 
 #### 400 Bad Request
 
-State mismatch or code exchange failure.
+State mismatch or missing access token in the exchange response. Missing query parameters return 422. Upstream HTTP or transport failures are not converted to this 400 response.
 
 ```json
 {
-  "detail": "State mismatch -- possible CSRF"
+  "detail": "State mismatch — possible CSRF"
 }
 ```
 
 ### Example
 
 ```bash
-curl -X GET "http://localhost:8000/auth/callback?code=abc123&state=def456" \
-  -H "Cookie: oauth_state=def456"
+curl -b cookies.txt -c cookies.txt -X GET "http://localhost:8000/auth/callback?code=abc123&state=def456"
 ```
+
+Replace the example code and state with values from GitHub after authorizing the URL returned by the login request that saved `cookies.txt`.
 
 ## Get Current User
 
 `GET /auth/me`
 
-Returns the authenticated user's profile. Requires a valid `session` cookie.
+Returns the authenticated user's profile. Requires a valid `session` cookie. Returns 404 with `User not found` if the signed user no longer exists.
 
 ### Response
 
@@ -109,15 +110,14 @@ Returns the authenticated user's profile. Requires a valid `session` cookie.
 ### Example
 
 ```bash
-curl -X GET "http://localhost:8000/auth/me" \
-  -H "Cookie: session=..."
+curl -b cookies.txt -X GET "http://localhost:8000/auth/me"
 ```
 
 ## Logout
 
 `POST /auth/logout`
 
-Clears the `session` cookie. No request body required.
+Clears the `session` cookie without invalidating the signed token server-side. No session or request body is required.
 
 ### Response
 
@@ -132,6 +132,5 @@ Clears the `session` cookie. No request body required.
 ### Example
 
 ```bash
-curl -X POST "http://localhost:8000/auth/logout" \
-  -H "Cookie: session=..."
+curl -b cookies.txt -c cookies.txt -X POST "http://localhost:8000/auth/logout"
 ```

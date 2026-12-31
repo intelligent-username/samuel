@@ -1,31 +1,31 @@
 # Authentication
 
-Samuel uses GitHub OAuth for authentication. The backend manages sessions with HTTP-only cookies. No API keys or tokens are required for auth endpoints.
+Samuel uses GitHub OAuth for authentication. The backend manages sessions with HTTP-only cookies. Login, callback, and logout do not require a session; `/auth/me` does.
 
 ## How It Works
 
-The backend redirects the user to GitHub for authorization, receives a callback with an authorization code, exchanges it for a GitHub access token, and creates a local user record. It then sets a `session` cookie on the response. All subsequent requests include this cookie automatically when the frontend uses `credentials: "include"`.
+The backend returns a GitHub authorization URL. The frontend redirects the browser, then forwards the callback code and state to the backend. The backend exchanges the code, creates or updates a local user, and sets a `session` cookie. Frontend API requests use `credentials: "include"`.
 
 ## OAuth Flow
 
-1. The user clicks "Login with GitHub" on the frontend.
-2. The frontend calls `GET /auth/login`.
+1. On page load, the frontend calls `GET /auth/me` and `GET /auth/login`. An authenticated user is sent to the dashboard.
+2. `GET /auth/login` returns the authorization URL before the user clicks "Login with GitHub".
 3. The backend generates a random state value, sets it as an `oauth_state` cookie (HTTP-only, 10-minute expiry), and returns a GitHub authorization URL.
-4. The browser redirects to GitHub's authorization page.
+4. On click, the frontend replaces the URL's `redirect_uri` with the current frontend origin plus `/auth/callback`, then redirects to GitHub.
 5. GitHub prompts the user to authorize the application with the `read:user` and `public_repo` scopes.
-6. GitHub redirects the browser to `http://localhost:3000/auth/callback?code=xxx&state=yyy`.
-7. The frontend forwards the `code` and `state` parameters to `GET /auth/callback`.
+6. GitHub redirects the browser to the frontend callback, for example `http://localhost:3000/auth/callback?code=xxx&state=yyy`.
+7. The frontend forwards the `code` and `state` parameters to `GET /auth/callback`, including the same `oauth_state` cookie from the login request.
 8. The backend validates the `state` parameter against the `oauth_state` cookie to prevent CSRF attacks. If they do not match, it returns a 400 error.
 9. The backend exchanges the `code` for a GitHub access token via `https://github.com/login/oauth/access_token`.
 10. The backend fetches the user's GitHub profile via the REST API and upserts a record in the database.
-11. The backend clears the `oauth_state` cookie and sets a `session` cookie (HTTP-only, 7-day expiry, `SameSite=Lax`).
-12. The frontend redirects to the dashboard. All subsequent API calls include the `session` cookie.
+11. On success, the backend clears the `oauth_state` cookie and sets a `session` cookie (HTTP-only, 7-day expiry, `SameSite=Lax`).
+12. The frontend redirects to the dashboard. Missing callback parameters redirect to login; callback failures redirect to `/?error=auth_failed`.
 
 ## Session Cookie
 
-The `session` cookie is HTTP-only and uses `SameSite=Lax`. The frontend includes it in requests by setting `credentials: "include"` on all fetch calls. The backend validates the session token on every authenticated endpoint. If the cookie is missing or invalid, the endpoint returns a 401 response.
+The `session` cookie contains a signed, timestamped user ID and is HTTP-only with `SameSite=Lax`. The frontend includes it using `credentials: "include"`; its EventSource uses `withCredentials`. Protected endpoints reject missing, invalid, or expired sessions with 401. `/auth/me` returns 404 if the signed user no longer exists.
 
-Session signing uses `SESSION_SECRET` from the environment. Stored GitHub and OpenRouter tokens are encrypted at rest with `ENCRYPTION_KEY` (Fernet). Generate it with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Set `SECURE_COOKIE=true` in production so cookies require HTTPS.
+Session signing uses `SESSION_SECRET`; tokens are accepted for at most seven days. Stored GitHub and OpenRouter tokens use Fernet with a key derived by SHA-256 from `ENCRYPTION_KEY`. Generate it with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Replace both development defaults with distinct secrets. `SECURE_COOKIE=true` sets the session cookie's Secure flag; it does not set Secure on `oauth_state`.
 
 ## Logout
 
